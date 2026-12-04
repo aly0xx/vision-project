@@ -1,0 +1,969 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Photo Sudoku Reader · CSCE 4603</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400;9..144,600;9..144,800&family=Work+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root {
+	--paper: #f3efe6; --paper-2: #e8e1d2; --card: #fbf9f4;
+	--ink: #17150f; --ink-2: #4a463d; --muted: #8a8476;
+	--green: #1d7a3e; --green-soft: #d8eadb; --red: #c23b22; --red-soft: #f3d9d2; --gold: #b8862b;
+	--line: rgba(23, 21, 15, .14);
+	--display: "Fraunces", Georgia, "Times New Roman", serif;
+	--body: "Work Sans", "Segoe UI", Helvetica, Arial, sans-serif;
+	--mono: "JetBrains Mono", Consolas, "Courier New", monospace;
+	--ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
+	--dur: .7s;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { width: 100%; height: 100%; overflow: hidden; background: #24211b; color: var(--ink); font-family: var(--body); }
+
+/* fixed 1920x1080 stage, scaled to the window */
+.deck-viewport { position: fixed; inset: 0; }
+.deck-stage { position: absolute; width: 1920px; height: 1080px; transform-origin: 0 0; background: var(--paper); overflow: hidden;
+	box-shadow: 0 30px 80px rgba(0,0,0,.45); }
+.deck-stage::before { /* paper grain */
+	content: ""; position: absolute; inset: 0; pointer-events: none; z-index: 50; opacity: .35; mix-blend-mode: multiply;
+	background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='220' height='220'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='3' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 0.45  0 0 0 0 0.4  0 0 0 0 0.3  0 0 0 .22 0'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>"); }
+.slide { position: absolute; inset: 0; width: 1920px; height: 1080px; padding: 120px 110px 90px; visibility: hidden; opacity: 0;
+	pointer-events: none; transition: opacity .45s ease, visibility 0s linear .45s; }
+.slide.active { visibility: visible; opacity: 1; pointer-events: auto; transition: opacity .45s ease; }
+
+/* masthead on every slide */
+.mast { position: absolute; top: 44px; left: 110px; right: 110px; display: flex; align-items: center; gap: 24px;
+	font: 600 19px/1 var(--body); letter-spacing: .14em; text-transform: uppercase; color: var(--ink-2); }
+.mast .rule { flex: 1; height: 2px; background: var(--ink); opacity: .85; }
+.mast .who { font-family: var(--mono); letter-spacing: .04em; text-transform: none; font-weight: 600; padding: 9px 16px;
+	border: 2px solid var(--ink); border-radius: 999px; color: var(--ink); background: var(--card); }
+.mast .who b { color: var(--green); }
+.mast .num { font-family: var(--mono); letter-spacing: 0; color: var(--muted); }
+
+/* reveal animations (class-based, staggered with --d) */
+.reveal { opacity: 0; transform: translateY(34px); transition: opacity var(--dur) var(--ease-out-expo), transform var(--dur) var(--ease-out-expo);
+	transition-delay: calc(var(--d, 0) * 110ms + 120ms); }
+.reveal.from-left { transform: translateX(-60px); }
+.reveal.pop { transform: scale(.92); }
+.reveal.blur { filter: blur(10px); transform: none; transition-property: opacity, filter; }
+.slide.visible .reveal { opacity: 1; transform: none; filter: none; }
+
+/* type */
+.kicker { font: 600 22px/1 var(--mono); color: var(--green); letter-spacing: .02em; margin-bottom: 22px; }
+h1, h2 { font-family: var(--display); font-weight: 800; letter-spacing: -.02em; font-variation-settings: "opsz" 144; }
+h1 { font-size: 150px; line-height: .92; }
+h2 { font-size: 76px; line-height: 1.0; margin-bottom: 30px; max-width: 1500px; }
+h3 { font: 600 30px/1.2 var(--body); margin-bottom: 12px; }
+p, li { font-size: 30px; line-height: 1.42; color: var(--ink-2); }
+.lead { font-size: 36px; line-height: 1.38; color: var(--ink); max-width: 1300px; }
+em { font-style: normal; color: var(--green); font-weight: 600; }
+.red { color: var(--red); }
+.mono { font-family: var(--mono); }
+.small { font-size: 24px; }
+.muted { color: var(--muted); }
+code { font-family: var(--mono); font-size: .86em; background: var(--paper-2); padding: 2px 9px; border-radius: 6px; color: var(--ink); }
+ul.clean { list-style: none; }
+ul.clean li { padding-left: 40px; position: relative; margin-bottom: 14px; }
+ul.clean li::before { content: ""; position: absolute; left: 0; top: 17px; width: 20px; height: 3px; background: var(--green); }
+
+/* layout helpers */
+.row { display: flex; gap: 60px; }
+.col { flex: 1; min-width: 0; }
+.card { background: var(--card); border: 2px solid var(--ink); border-radius: 18px; padding: 30px 34px; box-shadow: 8px 8px 0 var(--ink); }
+.card.flat { box-shadow: none; border-color: var(--line); }
+.figure { background: #fff; border: 2px solid var(--ink); border-radius: 14px; padding: 12px; box-shadow: 8px 8px 0 var(--ink); }
+.figure img, .figure video, .figure canvas { display: block; width: 100%; border-radius: 6px; }
+.caption { font: 500 21px/1.3 var(--body); color: var(--muted); margin-top: 12px; }
+.tag { display: inline-block; font: 600 20px/1 var(--mono); padding: 8px 13px; border-radius: 8px; background: var(--ink); color: var(--paper); margin: 0 8px 8px 0; }
+.tag.g { background: var(--green); }
+.tag.o { background: transparent; color: var(--ink); border: 2px solid var(--ink); }
+.big-num { font: 800 120px/0.9 var(--display); color: var(--ink); font-variation-settings: "opsz" 144; }
+.big-num small { font-size: 54px; color: var(--muted); }
+
+/* sudoku grid component */
+.sgrid { display: grid; grid-template-columns: repeat(9, 1fr); width: 100%; aspect-ratio: 1; border: 5px solid var(--ink); background: var(--card); }
+.sgrid div { display: flex; align-items: center; justify-content: center; border-right: 1px solid var(--line); border-bottom: 1px solid var(--line);
+	font-family: var(--display); font-weight: 600; color: var(--ink); position: relative; transition: background .25s; }
+.sgrid div:nth-child(9n+3), .sgrid div:nth-child(9n+6) { border-right: 3px solid var(--ink); }
+.sgrid div:nth-child(n+19):nth-child(-n+27), .sgrid div:nth-child(n+46):nth-child(-n+54) { border-bottom: 3px solid var(--ink); }
+.sgrid div.ans { color: var(--green); }
+.sgrid div.try { background: var(--green-soft); }
+.sgrid div.back { background: var(--red-soft); }
+
+/* title slide */
+.title-wrap { display: grid; grid-template-columns: 1.15fr .85fr; gap: 90px; align-items: center; height: 100%; }
+#titleGrid { width: 700px; font-size: 48px; transform: rotate(-3deg); box-shadow: 16px 16px 0 var(--ink); }
+#titleGrid div .n { opacity: 0; transform: scale(.4); transition: opacity .35s ease, transform .5s var(--ease-out-expo); display: inline-block; }
+#titleGrid div.show .n { opacity: 1; transform: none; }
+.team { display: flex; gap: 22px; margin-top: 50px; }
+.team .p { border-top: 4px solid var(--ink); padding-top: 14px; min-width: 250px; }
+.team .p b { display: block; font: 700 32px/1.1 var(--display); }
+.team .p span { font: 500 22px/1.4 var(--body); color: var(--muted); }
+
+/* pipeline */
+.pipe { display: grid; grid-template-columns: repeat(6, 1fr); gap: 26px; margin-top: 40px; position: relative; }
+.pipe .st { background: var(--card); border: 2px solid var(--ink); border-radius: 16px; padding: 26px 22px 24px; min-height: 380px; box-shadow: 7px 7px 0 var(--ink); position: relative; }
+.pipe .st .n { font: 800 64px/1 var(--display); color: var(--green); }
+.pipe .st h3 { margin: 14px 0 10px; font-size: 30px; }
+.pipe .st p { font-size: 23px; line-height: 1.35; }
+.pipe .st .lec { position: absolute; bottom: 18px; left: 22px; font: 600 18px/1 var(--mono); color: var(--muted); }
+.pipe-line { position: absolute; left: 0; right: 0; top: -36px; height: 20px; }
+.pipe-line path { stroke: var(--ink); stroke-width: 3; fill: none; stroke-dasharray: 1700; stroke-dashoffset: 1700; transition: stroke-dashoffset 2.2s var(--ease-out-expo) .4s; }
+.slide.visible .pipe-line path { stroke-dashoffset: 0; }
+
+/* demo widgets */
+.seg { display: inline-flex; border: 2px solid var(--ink); border-radius: 12px; overflow: hidden; margin-bottom: 22px; }
+.seg button { font: 600 22px/1 var(--body); padding: 14px 22px; background: var(--card); border: 0; border-right: 2px solid var(--ink); cursor: pointer; color: var(--ink); }
+.seg button:last-child { border-right: 0; }
+.seg button.on { background: var(--ink); color: var(--paper); }
+.ctl { display: grid; grid-template-columns: 210px 1fr 80px; align-items: center; gap: 18px; margin: 14px 0; font: 500 23px/1 var(--body); }
+.ctl output { font-family: var(--mono); font-weight: 600; text-align: right; }
+input[type=range] { -webkit-appearance: none; appearance: none; height: 8px; background: var(--paper-2); border-radius: 8px; border: 2px solid var(--ink); cursor: pointer; }
+input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 28px; height: 28px; border-radius: 50%; background: var(--green); border: 3px solid var(--ink); }
+.btn { font: 600 24px/1 var(--body); padding: 16px 26px; border-radius: 12px; border: 2px solid var(--ink); background: var(--ink); color: var(--paper); cursor: pointer; box-shadow: 4px 4px 0 var(--green); }
+.btn.ghost { background: var(--card); color: var(--ink); box-shadow: 4px 4px 0 var(--ink); }
+.btn:active { transform: translate(2px, 2px); box-shadow: 2px 2px 0 var(--ink); }
+.hint { font: 500 21px/1.3 var(--mono); color: var(--muted); }
+.disabled-ctl { opacity: .35; pointer-events: none; }
+
+/* bars */
+.bars { display: flex; flex-direction: column; gap: 16px; }
+.bar { display: grid; grid-template-columns: 300px 1fr 130px; align-items: center; gap: 20px; font: 600 25px/1 var(--body); }
+.bar .track { height: 44px; background: var(--paper-2); border-radius: 8px; overflow: hidden; border: 2px solid var(--ink); }
+.bar .fill { height: 100%; width: 0; background: var(--ink); transition: width 1.2s var(--ease-out-expo); }
+.bar .fill.g { background: var(--green); }
+.bar .fill.r { background: var(--red); }
+.bar .val { font-family: var(--mono); text-align: right; }
+.clf { position: relative; height: 470px; }
+.clf .bar { position: absolute; left: 0; right: 0; transition: top .8s var(--ease-out-expo); }
+
+/* compare slider */
+.compare { position: relative; overflow: hidden; border-radius: 6px; cursor: ew-resize; user-select: none; }
+.compare img { display: block; width: 100%; }
+.compare .after { position: absolute; inset: 0; clip-path: inset(0 0 0 50%); }
+.compare .knob { position: absolute; top: 0; bottom: 0; left: 50%; width: 4px; background: var(--ink); transform: translateX(-2px); }
+.compare .knob::after { content: "\2194"; position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); width: 64px; height: 64px; border-radius: 50%;
+	background: var(--ink); color: var(--paper); display: flex; align-items: center; justify-content: center; font-size: 34px; }
+.compare .lbl { position: absolute; top: 14px; font: 600 20px/1 var(--mono); background: var(--ink); color: var(--paper); padding: 8px 12px; border-radius: 6px; }
+
+/* scoreboard */
+.score { display: grid; grid-template-columns: repeat(3, 1fr); gap: 34px; margin-top: 30px; }
+.score .card { padding: 28px 32px; }
+.score .card .label { font: 600 23px/1.3 var(--body); color: var(--ink-2); margin-top: 14px; }
+.score .card.hl { background: var(--ink); }
+.score .card.hl .big-num, .score .card.hl .label { color: var(--paper); }
+.score .card.hl .big-num small { color: #b9b2a2; }
+
+/* failures gallery */
+.gallery { display: grid; grid-template-columns: repeat(3, 1fr); gap: 28px; margin-top: 10px; }
+.gallery .card { padding: 18px 20px 20px; cursor: zoom-in; transition: transform .25s var(--ease-out-expo), box-shadow .25s; }
+.gallery .card:hover { transform: translate(-3px, -3px); box-shadow: 11px 11px 0 var(--ink); }
+.gallery .card .thumb { height: 190px; background: #fff center/contain no-repeat; border-radius: 6px; border: 1px solid var(--line); margin-bottom: 14px; }
+.gallery .card h3 { font-size: 25px; margin-bottom: 6px; }
+.gallery .card p { font-size: 20px; line-height: 1.35; }
+.gallery .card .tag { font-size: 16px; padding: 6px 9px; }
+.lightbox { position: absolute; inset: 0; background: rgba(23,21,15,.92); z-index: 80; display: none; align-items: center; justify-content: center; padding: 70px; cursor: zoom-out; }
+.lightbox.on { display: flex; }
+.lightbox img { max-width: 100%; max-height: 100%; background: #fff; border-radius: 10px; padding: 14px; }
+
+/* terminal */
+.term { background: var(--ink); color: #e9e4d8; border-radius: 16px; padding: 30px 34px; font: 500 26px/1.6 var(--mono); box-shadow: 8px 8px 0 var(--green); }
+.term .p { color: #8fd19e; }
+.term .c { color: #8a8476; }
+
+/* controls outside the stage */
+.deck-progress { position: fixed; left: 0; bottom: 0; height: 5px; background: var(--green); z-index: 1000; transition: width .5s var(--ease-out-expo); }
+.deck-hud { position: fixed; right: 18px; bottom: 16px; z-index: 1000; font: 500 13px/1 var(--mono); color: #b9b2a2; opacity: .75; }
+.notes-panel { position: fixed; left: 18px; right: 18px; bottom: 22px; max-height: 42vh; overflow: auto; z-index: 1001; background: rgba(23,21,15,.95);
+	color: #f3efe6; border-radius: 12px; padding: 18px 24px; font: 400 17px/1.55 var(--body); display: none; border: 1px solid #4a463d; }
+.notes-panel.on { display: block; }
+.notes-panel .meta { font: 600 13px/1 var(--mono); color: #8fd19e; margin-bottom: 10px; display: flex; justify-content: space-between; }
+aside.notes { display: none; }
+
+@media (prefers-reduced-motion: reduce) {
+	*, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; transition-delay: 0s !important; }
+}
+@media print {
+	html, body { overflow: visible; background: #fff; }
+	.deck-viewport { position: static; }
+	.deck-stage { position: relative; transform: none !important; box-shadow: none; }
+	.slide { position: relative; visibility: visible; opacity: 1; break-after: page; }
+	.reveal { opacity: 1; transform: none; filter: none; }
+	.deck-progress, .deck-hud, .notes-panel { display: none; }
+}
+</style>
+</head>
+<body>
+<div class="deck-viewport">
+<div class="deck-stage" id="stage">
+
+<!-- 1 TITLE ------------------------------------------------------------------------------------------------>
+<section class="slide" data-who="Moaz" data-time="0:25">
+	<div class="title-wrap">
+		<div>
+			<div class="kicker reveal" style="--d:0">CSCE 4603 · Fundamentals of Computer Vision · Course project, option 1</div>
+			<h1 class="reveal" style="--d:1">Photo<br>Sudoku<br><span style="color:var(--green)">Reader.</span></h1>
+			<p class="lead reveal" style="--d:2;margin-top:34px">A phone photo goes in. The grid is found, every digit is read, the puzzle is solved, and the answer is drawn back onto the photo.</p>
+			<div class="team reveal" style="--d:3">
+				<div class="p"><b>Moaz Allam</b><span>threshold · grid · warp</span></div>
+				<div class="p"><b>Zeyad Maher</b><span>cells · digits · solver</span></div>
+				<div class="p"><b>Aly Youssef</b><span>stretch goals · results</span></div>
+			</div>
+		</div>
+		<div class="reveal pop" style="--d:2"><div class="sgrid" id="titleGrid"></div></div>
+	</div>
+	<aside class="notes">MOAZ. Good morning. We are Moaz, Zeyad and Aly, and this is the Photo Sudoku Reader. You give it a phone photo of a printed sudoku; it finds the grid, reads every printed digit, solves the puzzle and draws the missing digits back on the photo — black digits printed, green ones ours. Everything is our own code from course methods, no pretrained models. I'll cover the first three steps, Zeyad the digits and solver, Aly the stretch goals and results.</aside>
+</section>
+
+<!-- 2 PIPELINE --------------------------------------------------------------------------------------------->
+<section class="slide" data-who="Moaz" data-time="0:30">
+	<div class="kicker reveal" style="--d:0">The pipeline</div>
+	<h2 class="reveal" style="--d:1">Six steps, each one a course method we chose by measuring.</h2>
+	<div class="pipe">
+		<svg class="pipe-line" viewBox="0 0 1700 20" preserveAspectRatio="none"><path d="M10 10 H1690"/></svg>
+		<div class="st reveal" style="--d:2"><div class="n">1</div><h3>Threshold</h3><p>Gaussian blur, adaptive threshold for uneven light</p><div class="lec">L03 · L05</div></div>
+		<div class="st reveal" style="--d:3"><div class="n">2</div><h3>Grid</h3><p>contours → 4 corners, Canny + Hough fallback, Harris check</p><div class="lec">L06 · L07 · L08</div></div>
+		<div class="st reveal" style="--d:4"><div class="n">3</div><h3>Warp</h3><p>homography to a 450 × 450 square, 81 cells</p><div class="lec">L13</div></div>
+		<div class="st reveal" style="--d:5"><div class="n">4</div><h3>Cells</h3><p>opening removes grid lines, connected components find digits</p><div class="lec">L04 · L04b</div></div>
+		<div class="st reveal" style="--d:6"><div class="n">5</div><h3>Digits</h3><p>KNN, SVM, MLP, each with and without PCA</p><div class="lec">L06 · L10 · L11</div></div>
+		<div class="st reveal" style="--d:7"><div class="n">6</div><h3>Solve</h3><p>8 orientations, backtracking, drawn back with H<sup>−1</sup></p><div class="lec">L13</div></div>
+	</div>
+	<p class="reveal small" style="--d:8;margin-top:40px">Plus all three stretch goals: <em>curved pages</em>, <em>Fourier cell size</em>, <em>live video</em>. <span class="muted">· python main.py runs everything in about 4 minutes on a laptop CPU.</span></p>
+	<aside class="notes">MOAZ. The pipeline has six steps: threshold; find the grid and its corners; warp it to a top-down square; clean the cells with morphology and find digits with connected components; classify them — KNN, SVM and a small neural network, each with and without PCA; then solve and draw the answer back with the inverse homography. Under each step is its lecture. At every step we compared at least two methods and chose by numbers. And we did all three stretch goals.</aside>
+</section>
+
+<!-- 3 DATA ------------------------------------------------------------------------------------------------->
+<section class="slide" data-who="Moaz" data-time="0:30">
+	<div class="kicker reveal" style="--d:0">Data — and being honest about it</div>
+	<h2 class="reveal" style="--d:1">Three data sets, never mixed.</h2>
+	<div class="row" style="margin-top:20px">
+		<div class="col card reveal" style="--d:2"><span class="tag">train / validation</span><h3 style="margin-top:14px">Synthetic digits</h3>
+			<p>1–9 rendered in <em>20 fonts</em> with random size, shift, rotation, shear, blur, noise. <b>16 fonts</b> train (5760), <b>4 other fonts</b> validate (1440): validation measures an <em>unseen font</em>.</p></div>
+		<div class="col card reveal" style="--d:3"><span class="tag g">test</span><h3 style="margin-top:14px">Our photos</h3>
+			<p>A phone photo of a printed puzzle — tilted, curled at the top, red pen on it — plus 17 rotated and mirrored copies: <b>18 photos, 576 real digits</b>, hand-labelled. Used once, at the end.</p></div>
+		<div class="col card reveal" style="--d:4"><span class="tag o">stress test</span><h3 style="margin-top:14px">60 new puzzles</h3>
+			<p>Rendered in <em>12 fonts we never trained on</em>, then "photographed": tilt, shadow, blur, noise, JPEG, bent pages. Evaluation only — <b>not</b> collected data.</p></div>
+	</div>
+	<p class="reveal small" style="--d:5;margin-top:34px">Real digits are split <b>by puzzle</b>: <code>data/train_puzzles.txt</code> moves a whole puzzle into training; <code>add_photo.py</code> labels a new photo in a minute.</p>
+	<aside class="notes">MOAZ. We keep three data sets apart. Training digits are synthetic: 1 to 9 in 20 fonts with random distortions; 16 fonts train and 4 different fonts validate, so validation measures an unseen font. The test set is real: our photo of a printed puzzle plus rotated and mirrored copies, 576 hand-labelled digits, used once. Because that is one puzzle, we also built a stress test: 60 new puzzles in 12 unseen fonts. It is synthetic, evaluation only.</aside>
+</section>
+
+<!-- 4 THRESHOLD DEMO --------------------------------------------------------------------------------------->
+<section class="slide" data-who="Moaz" data-time="0:40">
+	<div class="kicker reveal" style="--d:0">Step 1 · Threshold · live demo</div>
+	<h2 class="reveal" style="--d:1">Why adaptive? Drag the sliders.</h2>
+	<div class="row">
+		<div class="reveal pop" style="--d:2;flex:0 0 740px"><div class="figure"><canvas id="thCanvas" width="686" height="590"></canvas></div>
+			<div class="caption">Our real photo, processed in the browser (blur 5 × 5, then threshold). Ink = white, as in OpenCV.</div></div>
+		<div class="col reveal" style="--d:3">
+			<div class="seg" id="thMode"><button data-m="photo">Photo</button><button data-m="global">Global</button><button data-m="otsu">Otsu</button><button data-m="adaptive" class="on">Adaptive</button></div>
+			<div class="ctl" id="ctlT"><span>Global T</span><input type="range" id="thT" min="40" max="220" value="127"><output id="thTv">127</output></div>
+			<div class="ctl" id="ctlB"><span>Block size</span><input type="range" id="thB" min="3" max="51" step="2" value="15"><output id="thBv">15</output></div>
+			<div class="ctl" id="ctlC"><span>Offset C</span><input type="range" id="thC" min="0" max="20" value="8"><output id="thCv">8</output></div>
+			<p class="hint" id="thInfo" style="margin:10px 0 26px">&nbsp;</p>
+			<div class="bars" style="gap:12px">
+				<div class="bar"><span>Global T = 127</span><div class="track"><div class="fill r" data-w="11.1"></div></div><span class="val">2/18</span></div>
+				<div class="bar"><span>Otsu</span><div class="track"><div class="fill" data-w="100"></div></div><span class="val">18/18</span></div>
+				<div class="bar"><span>Adaptive</span><div class="track"><div class="fill g" data-w="100"></div></div><span class="val">18/18</span></div>
+			</div>
+			<p class="small muted" style="margin-top:12px">grids found with each threshold (same step-2 code)</p>
+		</div>
+	</div>
+	<aside class="notes">MOAZ. Step one, live in the browser. [Click Global, drag T.] One global threshold cannot handle the darker left and lighter right side: the thin lines break, only 2 of 18 grids found. Otsu picks T from the histogram and works here, 18 of 18, because the light changes slowly. [Click Adaptive.] Adaptive compares each pixel with its own neighbourhood, so the gradient cancels out. [Drag C to 2.] Too small a C picks up print from the back of the page — that is why C = 8, block 15.</aside>
+</section>
+
+<!-- 5 GRID ------------------------------------------------------------------------------------------------->
+<section class="slide" data-who="Moaz" data-time="0:40">
+	<div class="kicker reveal" style="--d:0">Step 2 · Find the grid</div>
+	<h2 class="reveal" style="--d:1">The plan said Hough first. The numbers said no.</h2>
+	<div class="row">
+		<div class="col">
+			<div class="bars reveal" style="--d:2">
+				<div class="bar"><span>Hough lines</span><div class="track"><div class="fill r" data-w="50"></div></div><span class="val">9/18</span></div>
+				<div class="bar"><span>Hough + Harris</span><div class="track"><div class="fill" data-w="88.9"></div></div><span class="val">16/18</span></div>
+				<div class="bar"><span>Contour (final)</span><div class="track"><div class="fill g" data-w="100"></div></div><span class="val">18/18</span></div>
+			</div>
+			<p class="reveal" style="--d:3;margin-top:28px">The page is <b>curved</b>: no straight Hough line passes through both ends of the top edge. The contour follows the real border. Every candidate must pass a <em>grid-line score</em> (warp, compare ink on the 20 expected lines with ink between them).</p>
+			<div class="card reveal" style="--d:4;margin-top:28px;padding:24px 30px"><h3 style="font-size:27px"><span class="red">Bug found by the stress test:</span> a whole-page photo</h3>
+				<p class="small">The largest contour was the <b>page</b> (score 0.09). Now 8 candidates are scored on a ≤ 1000 px copy: <span class="mono">24/60 → <em>60/60</em></span>, and 3× faster.</p></div>
+		</div>
+		<div class="reveal pop" style="--d:3;flex:0 0 720px"><div class="figure"><img src="assets/failure5_page_edge.png" alt="page edge vs grid"></div>
+			<div class="caption">red = largest contour (the page) · green = best of 8 candidates</div></div>
+	</div>
+	<aside class="notes">MOAZ. Step two. The plan said Canny and Hough lines. We measured: Hough alone 9 of 18 grids, with Harris refinement 16, the largest contour 18. The page is curved, and a straight line cannot fit a bent edge. So the contour is first, Hough is the fallback and Harris a check, and every candidate must pass a grid-line score. The stress test then found a bug: on a whole-page photo the largest contour is the page. Scoring 8 candidates: 24 of 60 became 60 of 60.</aside>
+</section>
+
+<!-- 6 WARP DEMO -------------------------------------------------------------------------------------------->
+<section class="slide" data-who="Moaz" data-time="0:35">
+	<div class="kicker reveal" style="--d:0">Step 3 · Warp · drag the corners</div>
+	<h2 class="reveal" style="--d:1">Four points fix a homography.</h2>
+	<div class="row" style="align-items:flex-start">
+		<div class="reveal pop" style="--d:2;flex:0 0 660px"><div class="figure"><canvas id="wpSrc" width="636" height="547" style="cursor:crosshair;touch-action:none"></canvas></div>
+			<div class="caption">our photo · drag the four green handles</div></div>
+		<div class="reveal" style="--d:3;font:800 80px/1 var(--display);align-self:center;color:var(--green)">→</div>
+		<div class="reveal pop" style="--d:4;flex:0 0 560px"><div class="figure"><canvas id="wpDst" width="536" height="536"></canvas></div>
+			<div class="caption">top-down 450 × 450 view, red = the 81 cells we cut</div></div>
+		<div class="col reveal" style="--d:5">
+			<button class="btn" id="wpSnap" style="margin-bottom:16px;width:100%">Snap to detected</button>
+			<button class="btn ghost" id="wpMess" style="width:100%">Mess them up</button>
+			<p class="small" style="margin-top:26px">8 equations, 8 unknowns. Each output pixel is pulled from the photo with H<sup>−1</sup> (inverse mapping, bilinear).</p>
+			<p class="small" style="margin-top:14px">Corners sorted by <b>angle around the centre</b> — the x + y trick breaks near 45°.</p>
+		</div>
+	</div>
+	<aside class="notes">MOAZ. Step three. [Drag a handle.] A homography has 8 unknowns and each corner gives two equations, so four corners fix it exactly. Every output pixel is pulled back from the photo through the inverse, so there are no holes. [Click Snap to detected.] With the corners our step two found, the red lines sit on the grid lines, so we can cut 81 equal cells. We sort corners by angle, because the sum-difference trick fails at 45 degrees. Zeyad?</aside>
+</section>
+
+<!-- 7 CELLS ------------------------------------------------------------------------------------------------>
+<section class="slide" data-who="Zeyad" data-time="0:30">
+	<div class="kicker reveal" style="--d:0">Step 4 · Cells</div>
+	<h2 class="reveal" style="--d:1">Remove the lines <span style="color:var(--green)">before</span> cutting.</h2>
+	<div class="reveal pop" style="--d:2"><div class="figure" style="max-width:1500px"><img src="assets/step4_lines_removed.png" alt="grid line removal"></div></div>
+	<div class="row" style="margin-top:34px;gap:30px">
+		<div class="col reveal" style="--d:3"><span class="tag">opening 1 × 45, 45 × 1</span><p class="small">keeps only long lines (no digit stroke is 45 px), then subtract them</p></div>
+		<div class="col reveal" style="--d:4"><span class="tag">red-pen mask</span><p class="small">R − G &gt; 15: someone already wrote answers on our puzzle</p></div>
+		<div class="col reveal" style="--d:5"><span class="tag">connected components</span><p class="small">2–60 % of the cell, centred; broken pieces joined back</p></div>
+		<div class="col reveal" style="--d:6"><div class="big-num" style="font-size:86px">1458<small>/1458</small></div><p class="small">empty vs filled cells correct</p></div>
+	</div>
+	<aside class="notes">ZEYAD. Thanks. Grid-line fragments look like ones to a classifier, so we remove the lines before cutting: an opening with 1 by 45 and 45 by 1 kernels keeps only the long lines, and we subtract them. Red pen is masked with R minus G above 15. In each cell, connected components pick a reasonably sized, centred component, and broken pieces are joined back. Empty versus filled is right for all 1458 cells.</aside>
+</section>
+
+<!-- 8 TRAINING DATA ---------------------------------------------------------------------------------------->
+<section class="slide" data-who="Zeyad" data-time="0:30">
+	<div class="kicker reveal" style="--d:0">Step 5 · Training digits</div>
+	<h2 class="reveal" style="--d:1">The font matters more than the classifier.</h2>
+	<div class="row">
+		<div class="reveal pop" style="--d:2;flex:0 0 760px"><div class="figure"><img src="assets/synthetic_raw.png" alt="synthetic digits"></div>
+			<div class="caption">synthetic training digits, before the same step-4 code as real cells</div></div>
+		<div class="col reveal" style="--d:3">
+			<h3>SVM accuracy on our 576 real digits, by training fonts</h3>
+			<div class="bars" style="margin-top:20px">
+				<div class="bar"><span>4 Hershey fonts</span><div class="track"><div class="fill r" data-w="59"></div></div><span class="val">0.918</span></div>
+				<div class="bar"><span>4 TrueType</span><div class="track"><div class="fill g" data-w="100"></div></div><span class="val">1.000</span></div>
+				<div class="bar"><span>Hershey + 4 TT</span><div class="track"><div class="fill" data-w="80"></div></div><span class="val">0.960</span></div>
+				<div class="bar"><span>all 16 fonts</span><div class="track"><div class="fill g" data-w="100"></div></div><span class="val">1.000</span></div>
+			</div>
+			<p class="small muted" style="margin-top:10px">axis from 0.80 to 1.00</p>
+			<p class="small" style="margin-top:20px">Hershey digits are drawn differently from our puzzle's font: <b>47 of 90</b> printed 1s were read as 4. Adding Hershey to good fonts even hurt. We keep all 16 fonts for other puzzles.</p>
+		</div>
+	</div>
+	<aside class="notes">ZEYAD. Training digits are rendered by us, as the handout says, and here the fonts mattered more than the classifier. Trained only on OpenCV's Hershey fonts, the SVM got 0.918 on our real digits — it read 47 of 90 ones as fours. Four TrueType fonts give 1.000; mixing Hershey in lowered it to 0.96. With all 16 fonts it is 1.000, and we keep all 16 for other puzzles' fonts.</aside>
+</section>
+
+<!-- 9 CLASSIFIERS ------------------------------------------------------------------------------------------>
+<section class="slide" data-who="Zeyad" data-time="0:40">
+	<div class="kicker reveal" style="--d:0">Step 5 · KNN vs SVM vs MLP, ± PCA</div>
+	<h2 class="reveal" style="--d:1">Same six models, three test sets.</h2>
+	<div class="row">
+		<div class="col reveal" style="--d:2">
+			<div class="seg" id="clfSeg"><button data-s="val" class="on">Validation · unseen fonts</button><button data-s="ours">Our photos</button><button data-s="stress">Stress test</button></div>
+			<div class="clf" id="clfBars"></div>
+			<p class="hint">bars start at 0.980 · sorted best first</p>
+		</div>
+		<div class="reveal" style="--d:3;flex:0 0 600px">
+			<div class="card flat" style="padding:26px 30px">
+				<p class="small"><b>Features:</b> 784 pixels of the 28 × 28 crop. <b>PCA</b> keeps 119 components (95 % variance).</p>
+				<p class="small" style="margin-top:12px"><b>Tuned on validation only:</b> KNN k = 1 · SVM rbf, C = 10 · MLP (128, 64), Adam, early stopping on validation loss.</p>
+				<p class="small" style="margin-top:12px" id="clfNote"></p>
+			</div>
+			<div class="figure" style="margin-top:26px"><img src="assets/step5_training.png" alt="MLP loss curves and PCA variance"></div>
+		</div>
+	</div>
+	<aside class="notes">ZEYAD. The required comparison: KNN, SVM and an MLP, on raw pixels and on PCA — 119 components, 95 percent of the variance — all tuned on validation only. [Validation.] On unseen fonts SVM plus PCA is best, 0.995. [Our photos.] On our test set all six are perfect, but it is 32 printed digits in 18 orientations, so it cannot rank them. [Stress test.] On 60 new puzzles the order flips: KNN reads all 1780 digits, SVM is last.</aside>
+</section>
+
+<!-- 10 STRESS REVERSAL ------------------------------------------------------------------------------------->
+<section class="slide" data-who="Zeyad" data-time="0:35">
+	<div class="kicker reveal" style="--d:0">What the stress test taught us</div>
+	<h2 class="reveal" style="--d:1">The best model on validation was not the best on new fonts.</h2>
+	<div class="row">
+		<div class="col">
+			<div class="reveal" style="--d:2"><div class="figure"><img src="assets/failure6_unseen_font_three.png" alt="Candara 3 read as 5"></div>
+				<div class="caption">a flat-topped 3 (Candara) — SVM + PCA says 5 with 0.54–0.62 confidence, KNN says 3</div></div>
+			<ul class="clean reveal" style="--d:3;margin-top:30px">
+				<li><b>1-NN</b> copies the label of the closest training digit — clean print almost always has a close one.</li>
+				<li>The <b>SVM</b> draws one smooth boundary between 3 and 5; a flat top bar lands on the 5 side.</li>
+			</ul>
+		</div>
+		<div class="reveal" style="--d:4;flex:0 0 640px">
+			<div class="card" style="padding:30px 34px">
+				<h3>We did <span class="red">not</span> switch to KNN.</h3>
+				<p class="small">Choosing the model after seeing the test results is tuning on the test set. And k = 1 always says "100 % sure", but step 6 needs real confidences.</p>
+				<div style="display:flex;gap:30px;margin-top:24px">
+					<div><div class="big-num" style="font-size:80px">57<small>/60</small></div><p class="small">stress puzzles solved</p></div>
+					<div><div class="big-num" style="font-size:80px">0.996</div><p class="small">reader digit accuracy</p></div>
+				</div>
+				<p class="small" style="margin-top:16px">The 3 unsolved have 2–4 wrong digits: too many for our one-at-a-time retry.</p>
+			</div>
+		</div>
+	</div>
+	<aside class="notes">ZEYAD. Why? KNN with k = 1 copies the nearest training digit, and clean print almost always has a close one. The SVM draws one smooth boundary between threes and fives, and Candara's flat-topped three falls on the five side. We did not switch to KNN: picking the model from test results is tuning on the test set, and k = 1 gives no real confidence, which step six needs. Still, 57 of 60 new puzzles are solved.</aside>
+</section>
+
+<!-- 11 SOLVER DEMO ----------------------------------------------------------------------------------------->
+<section class="slide" data-who="Zeyad" data-time="0:35">
+	<div class="kicker reveal" style="--d:0">Step 6 · Orientation, solve, draw</div>
+	<h2 class="reveal" style="--d:1">Backtracking, fewest options first.</h2>
+	<div class="row">
+		<div class="reveal pop" style="--d:2;flex:0 0 660px"><div class="sgrid" id="solveGrid" style="font-size:40px;box-shadow:10px 10px 0 var(--ink)"></div></div>
+		<div class="col reveal" style="--d:3">
+			<div class="seg" id="svMode"><button data-m="mrv" class="on">Fewest options first</button><button data-m="naive">Left to right</button></div>
+			<div style="display:flex;gap:16px;margin-bottom:12px"><button class="btn" id="svGo">Solve ▶</button><button class="btn ghost" id="svReset">Reset</button></div>
+			<div class="ctl"><span>Steps / tick</span><input type="range" id="svSpeed" min="1" max="400" value="1"><output id="svSpeedV">1</output></div>
+			<div style="display:flex;gap:44px;margin:16px 0 26px">
+				<div><div class="big-num mono" style="font-size:66px" id="svSteps">0</div><p class="small">placements</p></div>
+				<div><div class="big-num mono" style="font-size:66px;color:var(--red)" id="svBack">0</div><p class="small">backtracks</p></div>
+			</div>
+			<p class="small"><b>Orientation:</b> the warped grid may be rotated or mirrored, so we read it 8 ways and keep the most confident (mirrored photo: <b>0.99</b> vs next <b>0.83</b>).</p>
+			<p class="small" style="margin-top:12px"><b>Retry:</b> no unique solution → change the least-sure digit to its second choice, keep it only if the puzzle then has exactly one solution.</p>
+		</div>
+	</div>
+	<aside class="notes">ZEYAD. Step six. The warp can be rotated or mirrored, so we read all eight orientations and keep the most confident: 0.99 versus 0.83 for our mirrored photo. [Press Solve.] Our backtracking always fills the cell with the fewest options: 49 placements, zero backtracks. [Click Left to right, Solve, speed up.] Left to right needs 3921 placements and 3872 backtracks. If the read grid has no unique solution, the least sure digit is retried with its second choice. Aly?</aside>
+</section>
+
+<!-- 12 FLATTEN --------------------------------------------------------------------------------------------->
+<section class="slide" data-who="Aly" data-time="0:35">
+	<div class="kicker reveal" style="--d:0">Stretch goal 1 · Tilted and curved pages</div>
+	<h2 class="reveal" style="--d:1">Four corners are not enough for a bent page.</h2>
+	<div class="row">
+		<div class="reveal pop" style="--d:2;flex:0 0 640px"><div class="figure"><div class="compare" id="cmp">
+			<img src="assets/flatten_before.png" alt="homography only"><img class="after" src="assets/flatten_after.png" alt="flattened">
+			<div class="knob"></div><span class="lbl" style="left:14px">homography only</span><span class="lbl" style="right:14px">flattened</span></div></div>
+			<div class="caption">drag · red = where the 81 cells are cut</div></div>
+		<div class="col reveal" style="--d:3">
+			<ul class="clean">
+				<li>Tilted 20–40°: the homography alone solves <b>15/15</b>.</li>
+				<li>Bent page: lines curve between the corners, cells are cut in the wrong place.</li>
+				<li><b>flatten.py:</b> warp with a 30 px margin → opening keeps line pieces → follow each of the 20 lines strip by strip → fit a parabola → 10 × 10 mesh of intersections → remap every cell from its own 4 corners.</li>
+			</ul>
+			<div style="display:flex;gap:40px;margin-top:24px;align-items:flex-end">
+				<div><div class="big-num">11<small>/15</small></div><p class="small">curved, homography only</p></div>
+				<div style="font:800 70px/1 var(--display);color:var(--green);padding-bottom:40px">→</div>
+				<div><div class="big-num" style="color:var(--green)">14<small>/15</small></div><p class="small">with flattening</p></div>
+			</div>
+		</div>
+	</div>
+	<aside class="notes">ALY. Thanks. Stretch goal one: tilted and curved pages. Tilted pages need only the homography: 15 of 15. On a bent page the corners are right but the lines curve. [Drag the slider.] Left, the cells cut through the digits; right, flattened. We follow each of the 20 grid lines, fit a parabola, intersect them into a 10 by 10 mesh and remap each cell from its own corners. Curved pages: 11 of 15 became 14 of 15.</aside>
+</section>
+
+<!-- 13 FOURIER --------------------------------------------------------------------------------------------->
+<section class="slide" data-who="Aly" data-time="0:30">
+	<div class="kicker reveal" style="--d:0">Stretch goal 2 · Frequency domain</div>
+	<h2 class="reveal" style="--d:1">Cell size from the spectrum, no corners used.</h2>
+	<div class="reveal pop" style="--d:2"><div class="figure"><img src="assets/fourier_cell_size.png" alt="Fourier spectrum and estimate vs truth"></div></div>
+	<div class="row" style="margin-top:30px;gap:30px">
+		<div class="col reveal" style="--d:3"><span class="tag">1 · FFT</span><p class="small">2D FFT of the threshold image with a Hann window: the grid repeats every cell → peaks at multiples of 1 / cell</p></div>
+		<div class="col reveal" style="--d:4"><span class="tag">2 · harmonic product</span><p class="small">strongest peak was often a harmonic, so we score S(f) · S(2f) · S(3f), as in pitch detection</p></div>
+		<div class="col reveal" style="--d:5"><span class="tag g">result</span><p class="small"><b>18/18</b> real photos within 10 % (median 5.9 %), <b>47/60</b> stress photos — misses are all strongly tilted</p></div>
+	</div>
+	<aside class="notes">ALY. Stretch goal two: the cell size from the Fourier spectrum. The grid repeats every cell, so the spectrum has peaks at multiples of one over the cell size. The strongest peak was often a harmonic, giving half a cell, so we use a harmonic product, S of f times S of 2f times S of 3f, like pitch detection. No corners used: 18 of 18 real photos within 10 percent; misses only on strong tilt.</aside>
+</section>
+
+<!-- 14 LIVE ------------------------------------------------------------------------------------------------>
+<section class="slide" data-who="Aly" data-time="0:30">
+	<div class="kicker reveal" style="--d:0">Stretch goal 3 · Live video mode</div>
+	<h2 class="reveal" style="--d:1">The answer sticks to the moving page.</h2>
+	<div class="row">
+		<div class="reveal pop" style="--d:2;flex:0 0 1080px"><div class="figure"><video id="liveVideo" src="assets/demo.mp4#t=36,58" muted playsinline preload="auto"></video></div>
+			<div class="caption">from our demo video: a new puzzle in an unseen font, filmed by a simulated hand-held camera</div></div>
+		<div class="col reveal" style="--d:3">
+			<ul class="clean">
+				<li>Find the grid in <b>every</b> frame.</li>
+				<li>Corners still (&lt; 6 px) for 4 frames → read and solve <b>once</b>.</li>
+				<li>Then redraw the answer with <b>each frame's</b> homography, from lightly smoothed corners.</li>
+			</ul>
+			<div style="display:flex;gap:34px;margin-top:22px">
+				<div><div class="big-num" style="font-size:72px">550<small>/550</small></div><p class="small">frames: grid found</p></div>
+				<div><div class="big-num" style="font-size:72px">~55</div><p class="small">fps on a laptop CPU</p></div>
+			</div>
+			<p class="small" style="margin-top:12px"><code>python live.py</code> — webcam, any phone camera app, or a video file.</p>
+		</div>
+	</div>
+	<aside class="notes">ALY. Stretch goal three: live video. Reading costs about 200 milliseconds, finding the grid about 18. So every frame we only find the grid; once the corners are still for four frames we read and solve once, then redraw the answer with each frame's homography, so it sticks to the moving page. Grid found in all 550 frames, about 55 frames per second. We'll run it live in a minute.</aside>
+</section>
+
+<!-- 15 RESULTS --------------------------------------------------------------------------------------------->
+<section class="slide" data-who="Aly" data-time="0:25">
+	<div class="kicker reveal" style="--d:0">Every number the handout asks for</div>
+	<h2 class="reveal" style="--d:1">Results.</h2>
+	<div class="score">
+		<div class="card reveal pop" style="--d:2"><div class="big-num"><span data-count="18">0</span><small>/18</small></div><div class="label">grids detected, our photos (mean corner error 0.08 cells)</div></div>
+		<div class="card reveal pop" style="--d:3"><div class="big-num"><span data-count="576">0</span><small>/576</small></div><div class="label">real test digits, each of the 6 classifiers</div></div>
+		<div class="card hl reveal pop" style="--d:4"><div class="big-num"><span data-count="18">0</span><small>/18</small></div><div class="label">puzzles solved end to end, our photos</div></div>
+		<div class="card reveal pop" style="--d:5"><div class="big-num"><span data-count="60">0</span><small>/60</small></div><div class="label">stress grids detected (new puzzles, unseen fonts)</div></div>
+		<div class="card reveal pop" style="--d:6"><div class="big-num"><span data-count="1780">0</span><small>/1780</small></div><div class="label">stress digits read by KNN (SVM + PCA 0.996)</div></div>
+		<div class="card hl reveal pop" style="--d:7"><div class="big-num"><span data-count="57">0</span><small>/60</small></div><div class="label">stress puzzles solved end to end, 0.4 s each</div></div>
+	</div>
+	<p class="reveal small muted" style="--d:8;margin-top:26px">Confusion matrices for all 6 classifiers, per-digit precision and recall: <code>results/step5_confusion.png</code>, <code>stress_results.png</code>.</p>
+	<aside class="notes">ALY. All the numbers the handout asks for. Our photos: 18 of 18 grids, 576 of 576 digits for every classifier, 18 of 18 solved. Stress test: 60 of 60 grids, every digit read by KNN, 99.6 percent by our reader, and 57 of 60 new puzzles solved, under half a second each. Confusion matrices are in the report.</aside>
+</section>
+
+<!-- 16 FAILURES -------------------------------------------------------------------------------------------->
+<section class="slide" data-who="Aly" data-time="0:25">
+	<div class="kicker reveal" style="--d:0">Six failure cases — each one changed the design</div>
+	<h2 class="reveal" style="--d:1;margin-bottom:20px">What broke, and what we changed.</h2>
+	<div class="gallery">
+		<div class="card reveal" style="--d:2" data-img="assets/failure1_hough_curved_page.png"><div class="thumb" style="background-image:url(assets/failure1_hough_curved_page.png)"></div><span class="tag">step 2</span><h3>Hough on a curved page</h3><p>9/18 → contour first</p></div>
+		<div class="card reveal" style="--d:3" data-img="assets/failure2_broken_stroke.png"><div class="thumb" style="background-image:url(assets/failure2_broken_stroke.png)"></div><span class="tag">step 4</span><h3>Broken stroke: 3 → 9</h3><p>join pieces overlapping the digit box</p></div>
+		<div class="card reveal" style="--d:4" data-img="assets/failure3_digit_cut_by_margin.png"><div class="thumb" style="background-image:url(assets/failure3_digit_cut_by_margin.png)"></div><span class="tag">step 4</span><h3>Digit cut by the margin</h3><p>lines removed first → 5 % margin</p></div>
+		<div class="card reveal" style="--d:5" data-img="assets/failure4_mirrored_photo.png"><div class="thumb" style="background-image:url(assets/failure4_mirrored_photo.png)"></div><span class="tag">step 6</span><h3>Mirrored photo</h3><p>read 8 orientations, keep most confident</p></div>
+		<div class="card reveal" style="--d:6" data-img="assets/failure5_page_edge.png"><div class="thumb" style="background-image:url(assets/failure5_page_edge.png)"></div><span class="tag g">stress</span><h3>Page edge taken for grid</h3><p>24/60 → score 8 candidates → 60/60</p></div>
+		<div class="card reveal" style="--d:7" data-img="assets/failure6_unseen_font_three.png"><div class="thumb" style="background-image:url(assets/failure6_unseen_font_three.png)"></div><span class="tag g">stress</span><h3>Unseen font's 3 → 5</h3><p>open: needs flat-topped 3s in training</p></div>
+	</div>
+	<div class="lightbox" id="lightbox"><img alt=""></div>
+	<aside class="notes">ALY. Six failure cases, each one changed the design: Hough on the curved page, a broken stroke, a digit cut by the margin, a mirrored photo, and from the stress test the page edge, fixed, and the flat-topped three, still open — it needs training fonts with that shape. [Click a card if asked.]</aside>
+</section>
+
+<!-- 17 LIMITATIONS ----------------------------------------------------------------------------------------->
+<section class="slide" data-who="Aly" data-time="0:20">
+	<div class="kicker reveal" style="--d:0">Limitations</div>
+	<h2 class="reveal" style="--d:1">What our numbers do not prove.</h2>
+	<div class="row">
+		<ul class="clean col reveal" style="--d:2">
+			<li><b>One real puzzle.</b> 576 test digits = 32 printed digits × 18 orientations. Perfect scores show rotation and mirroring work; they say little about new puzzles.</li>
+			<li><b>The stress test is synthetic.</b> Real cameras add glare, folds, lens blur, handwriting.</li>
+			<li><b>Flattening</b> fits one parabola per line: a smooth bend, not a fold.</li>
+		</ul>
+		<ul class="clean col reveal" style="--d:3">
+			<li><b>Fourier</b> is off by more than 10 % on strongly tilted photos.</li>
+			<li><b>Live mode</b> re-reads only when the grid is lost.</li>
+			<li><b>Ready for more photos:</b> <code>add_photo.py</code> suggests corners and digits to check; <code>train_puzzles.txt</code> keeps the split by puzzle.</li>
+		</ul>
+	</div>
+	<aside class="notes">ALY. What the numbers do not prove: one real puzzle means our perfect scores show rotation and mirroring work, not every newspaper; the stress test is synthetic; flattening handles bends, not folds; Fourier struggles with perspective. The tools for more photos are ready, with the split by puzzle.</aside>
+</section>
+
+<!-- 18 DEMO / Q&A ------------------------------------------------------------------------------------------>
+<section class="slide" data-who="All" data-time="1:00">
+	<div class="row" style="height:100%;align-items:center;gap:90px">
+		<div class="col">
+			<div class="kicker reveal" style="--d:0">Live demo</div>
+			<h1 class="reveal" style="--d:1;font-size:132px">Hold up a puzzle.</h1>
+			<div class="term reveal" style="--d:2;margin-top:40px">
+				<div><span class="p">$</span> python live.py <span class="c"># webcam, q to quit</span></div>
+				<div><span class="p">$</span> python reader.py photo.jpg <span class="c"># one photo</span></div>
+				<div><span class="p">$</span> python main.py <span class="c"># every number, ~4 min</span></div>
+			</div>
+			<p class="reveal small" style="--d:3;margin-top:30px">Code, report, dataset and demo video: <span class="mono">github.com/aly0xx/vision-project</span></p>
+		</div>
+		<div class="reveal pop" style="--d:2;flex:0 0 640px">
+			<div class="figure"><img src="assets/stress_solved_synth20_tilted.jpg" alt="solved stress photo"></div>
+			<h2 style="margin-top:44px;font-size:90px">Questions?</h2>
+			<p class="small muted">Moaz Allam · Zeyad Maher · Aly Youssef</p>
+		</div>
+	</div>
+	<aside class="notes">ALL. [Aly:] Now the live demo. [Moaz runs python live.py; Zeyad holds the printed puzzle still, then tilts it slowly so the answer follows the page.] Backup if the light is bad: python reader.py on a photo, or the demo video. [Aly:] Thank you — we're happy to take questions; any of us can answer on any step.</aside>
+</section>
+
+</div>
+</div>
+<div class="deck-progress" id="progress"></div>
+<div class="deck-hud" id="hud"></div>
+<div class="notes-panel" id="notesPanel"><div class="meta"><span id="notesWho"></span><span id="notesClock"></span></div><div id="notesText"></div></div>
+
+<script src="assets/demo_photos.js"></script>
+<script>
+/* ---------------- deck controller ---------------- */
+const stage = document.getElementById("stage");
+const slides = [...document.querySelectorAll(".slide")];
+let current = 0, started = null;
+
+function fit() {
+	const f = Math.min(innerWidth / 1920, innerHeight / 1080);
+	stage.style.transform = `translate(${(innerWidth - 1920 * f) / 2}px, ${(innerHeight - 1080 * f) / 2}px) scale(${f})`;
+}
+addEventListener("resize", fit); fit();
+
+const enterHooks = {}, leaveHooks = {};
+function show(i) {
+	i = Math.max(0, Math.min(slides.length - 1, i));
+	if (i !== current && leaveHooks[current]) leaveHooks[current]();
+	slides.forEach((s, k) => { s.classList.toggle("active", k === i); if (k !== i) s.classList.remove("visible"); });
+	current = i;
+	requestAnimationFrame(() => requestAnimationFrame(() => slides[i].classList.add("visible")));
+	setTimeout(() => { if (current === i) slides[i].classList.add("visible"); }, 120);
+	document.getElementById("progress").style.width = ((i + 1) / slides.length * 100) + "%";
+	const s = slides[i];
+	document.getElementById("hud").textContent = `${i + 1} / ${slides.length} · ${s.dataset.who} · N notes · F fullscreen`;
+	const notes = s.querySelector("aside.notes");
+	document.getElementById("notesText").textContent = notes ? notes.textContent : "";
+	document.getElementById("notesWho").textContent = `slide ${i + 1} · ${s.dataset.who} · ${s.dataset.time}`;
+	if (enterHooks[i]) setTimeout(enterHooks[i], 250);
+	history.replaceState(null, "", "#" + (i + 1));
+}
+// masthead on every slide
+slides.forEach((s, k) => {
+	const m = document.createElement("div");
+	m.className = "mast";
+	m.innerHTML = `<span>Photo Sudoku Reader</span><span class="rule"></span><span class="who"><b>●</b> ${s.dataset.who}</span><span class="num">${String(k + 1).padStart(2, "0")}/${slides.length}</span>`;
+	s.prepend(m);
+});
+
+function isTyping(e) { return e.target.closest && e.target.closest("input, button, video"); }
+document.addEventListener("click", e => { const b = e.target.closest && e.target.closest("button"); if (b) b.blur(); });
+addEventListener("keydown", e => {
+	if (!started) started = Date.now();
+	if (e.target.matches && e.target.matches("input[type=range]") && e.key.startsWith("Arrow")) return;
+	if (["ArrowRight", "PageDown", " ", "Enter"].includes(e.key)) { if (e.key === " " && isTyping(e)) return; e.preventDefault(); show(current + 1); }
+	else if (["ArrowLeft", "PageUp", "Backspace"].includes(e.key)) { e.preventDefault(); show(current - 1); }
+	else if (e.key === "Home") show(0);
+	else if (e.key === "End") show(slides.length - 1);
+	else if (e.key === "n" || e.key === "N") document.getElementById("notesPanel").classList.toggle("on");
+	else if (e.key === "f" || e.key === "F") { document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen(); }
+	else if (e.key === "Escape") document.getElementById("lightbox").classList.remove("on");
+});
+let wheelLock = 0;
+addEventListener("wheel", e => {
+	if (e.target.closest("input")) return;
+	const now = Date.now(); if (now - wheelLock < 700 || Math.abs(e.deltaY) < 30) return;
+	wheelLock = now; show(current + (e.deltaY > 0 ? 1 : -1));
+}, { passive: true });
+let touchX = null;
+addEventListener("touchstart", e => { touchX = e.touches[0].clientX; }, { passive: true });
+addEventListener("touchend", e => {
+	if (touchX === null || e.target.closest("canvas, input, .compare")) return;
+	const dx = e.changedTouches[0].clientX - touchX;
+	if (Math.abs(dx) > 60) show(current + (dx < 0 ? 1 : -1)); touchX = null;
+});
+setInterval(() => {
+	if (!started) { document.getElementById("notesClock").textContent = "timer starts on first key"; return; }
+	const t = Math.floor((Date.now() - started) / 1000);
+	document.getElementById("notesClock").textContent = `${Math.floor(t / 60)}:${String(t % 60).padStart(2, "0")} elapsed (target 10:00)`;
+}, 500);
+
+// bars animate when their slide becomes visible
+function animateBars(slide) {
+	slide.querySelectorAll(".fill[data-w]").forEach(f => { f.style.width = "0"; });
+	setTimeout(() => slide.querySelectorAll(".fill[data-w]").forEach(f => { f.style.width = f.dataset.w + "%"; }), 500);
+}
+slides.forEach((s, i) => {
+	if (s.querySelector(".fill[data-w]")) { const prev = enterHooks[i]; enterHooks[i] = () => { animateBars(s); prev && prev(); }; }
+});
+
+/* ---------------- puzzle data (our puzzle01: givens and solution) ---------------- */
+const GIVENS = "200000004005409100071030590050106040020000050040802030017060920004301700500000003";
+const SOLUTION = "298615374635479182471238596853196247126743859749852631317564928984321765562987413";
+
+/* title grid: givens appear, then our answers in green */
+(function () {
+	const g = document.getElementById("titleGrid");
+	for (let i = 0; i < 81; i++) {
+		const d = document.createElement("div");
+		const given = GIVENS[i] !== "0";
+		d.innerHTML = `<span class="n">${SOLUTION[i]}</span>`;
+		if (!given) d.classList.add("ans");
+		g.appendChild(d);
+	}
+	const cells = [...g.children];
+	let timers = [];
+	enterHooks[0] = () => {
+		timers.forEach(clearTimeout); timers = [];
+		cells.forEach(c => c.classList.remove("show"));
+		const givens = cells.filter((c, i) => GIVENS[i] !== "0"), answers = cells.filter((c, i) => GIVENS[i] === "0");
+		givens.forEach((c, k) => timers.push(setTimeout(() => c.classList.add("show"), 400 + k * 28)));
+		answers.sort(() => Math.random() - .5).forEach((c, k) => timers.push(setTimeout(() => c.classList.add("show"), 1700 + k * 32)));
+	};
+})();
+
+/* ---------------- step 1: threshold demo ---------------- */
+(function () {
+	const cv = document.getElementById("thCanvas"), ctx = cv.getContext("2d", { willReadFrequently: true });
+	const img = new Image();
+	let W, H, gray, blur, integral, mode = "adaptive";
+	img.onload = () => {
+		W = img.width; H = img.height;
+		const t = document.createElement("canvas"); t.width = W; t.height = H;
+		const tc = t.getContext("2d"); tc.drawImage(img, 0, 0);
+		const d = tc.getImageData(0, 0, W, H).data;
+		gray = new Float32Array(W * H);
+		for (let i = 0; i < W * H; i++) gray[i] = 0.299 * d[4 * i] + 0.587 * d[4 * i + 1] + 0.114 * d[4 * i + 2];
+		// 5x5 Gaussian (binomial 1 4 6 4 1), separable
+		const k = [1, 4, 6, 4, 1], tmp = new Float32Array(W * H); blur = new Float32Array(W * H);
+		for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { let s = 0; for (let j = -2; j <= 2; j++) s += k[j + 2] * gray[y * W + Math.min(W - 1, Math.max(0, x + j))]; tmp[y * W + x] = s / 16; }
+		for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { let s = 0; for (let j = -2; j <= 2; j++) s += k[j + 2] * tmp[Math.min(H - 1, Math.max(0, y + j)) * W + x]; blur[y * W + x] = s / 16; }
+		integral = new Float64Array((W + 1) * (H + 1));
+		for (let y = 0; y < H; y++) { let row = 0; for (let x = 0; x < W; x++) { row += blur[y * W + x]; integral[(y + 1) * (W + 1) + x + 1] = integral[y * (W + 1) + x + 1] + row; } }
+		draw();
+	};
+	img.src = window.DEMO_PHOTOS.puzzle01.src;
+	function otsu() {
+		const h = new Array(256).fill(0); for (const v of blur) h[Math.round(v)]++;
+		const total = blur.length; let sum = 0; for (let i = 0; i < 256; i++) sum += i * h[i];
+		let sB = 0, wB = 0, best = 0, t = 0;
+		for (let i = 0; i < 256; i++) { wB += h[i]; if (!wB) continue; const wF = total - wB; if (!wF) break; sB += i * h[i];
+			const mB = sB / wB, mF = (sum - sB) / wF, between = wB * wF * (mB - mF) ** 2; if (between > best) { best = between; t = i; } }
+		return t;
+	}
+	function draw() {
+		if (!gray) return;
+		const out = ctx.createImageData(W, H), o = out.data;
+		const T = +thT.value, B = +thB.value, C = +thC.value, r = (B - 1) / 2;
+		let info = "", ot = 0, ink = 0;
+		if (mode === "otsu") ot = otsu();
+		for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+			const i = y * W + x; let v;
+			if (mode === "photo") { v = gray[i]; }
+			else {
+				let fg;
+				if (mode === "global") fg = blur[i] < T;
+				else if (mode === "otsu") fg = blur[i] < ot;
+				else {
+					const x0 = Math.max(0, x - r), x1 = Math.min(W - 1, x + r), y0 = Math.max(0, y - r), y1 = Math.min(H - 1, y + r);
+					const s = integral[(y1 + 1) * (W + 1) + x1 + 1] - integral[y0 * (W + 1) + x1 + 1] - integral[(y1 + 1) * (W + 1) + x0] + integral[y0 * (W + 1) + x0];
+					fg = blur[i] < s / ((x1 - x0 + 1) * (y1 - y0 + 1)) - C;
+				}
+				v = fg ? 255 : 0; if (fg) ink++;
+			}
+			o[4 * i] = o[4 * i + 1] = o[4 * i + 2] = v; o[4 * i + 3] = 255;
+		}
+		const t = document.createElement("canvas"); t.width = W; t.height = H; t.getContext("2d").putImageData(out, 0, 0);
+		ctx.imageSmoothingEnabled = mode === "photo"; ctx.drawImage(t, 0, 0, cv.width, cv.height);
+		if (mode === "otsu") info = `Otsu picked T = ${ot} from the histogram · `;
+		if (mode !== "photo") info += `${(100 * ink / (W * H)).toFixed(1)} % of pixels marked as ink`;
+		if (mode === "adaptive" && C <= 3) info += " · noise from the back page!";
+		document.getElementById("thInfo").textContent = info || "the original photo (343 × 295)";
+	}
+	const thT = document.getElementById("thT"), thB = document.getElementById("thB"), thC = document.getElementById("thC");
+	function syncCtl() {
+		document.getElementById("ctlT").classList.toggle("disabled-ctl", mode !== "global");
+		document.getElementById("ctlB").classList.toggle("disabled-ctl", mode !== "adaptive");
+		document.getElementById("ctlC").classList.toggle("disabled-ctl", mode !== "adaptive");
+		thTv.value = thT.value; thBv.value = thB.value; thCv.value = thC.value;
+	}
+	[thT, thB, thC].forEach(el => el.addEventListener("input", () => { syncCtl(); draw(); }));
+	document.querySelectorAll("#thMode button").forEach(b => b.addEventListener("click", () => {
+		document.querySelectorAll("#thMode button").forEach(x => x.classList.toggle("on", x === b)); mode = b.dataset.m; syncCtl(); draw();
+	}));
+	syncCtl();
+})();
+
+/* ---------------- step 3: homography demo ---------------- */
+(function () {
+	const src = document.getElementById("wpSrc"), sctx = src.getContext("2d");
+	const dst = document.getElementById("wpDst"), dctx = dst.getContext("2d");
+	const P = window.DEMO_PHOTOS.puzzle01, img = new Image();
+	let pix = null, W, H, scale;
+	let pts = [];
+	const N = 450;
+	img.onload = () => {
+		W = img.width; H = img.height; scale = src.width / W;
+		const t = document.createElement("canvas"); t.width = W; t.height = H; const tc = t.getContext("2d"); tc.drawImage(img, 0, 0);
+		pix = tc.getImageData(0, 0, W, H).data;
+		mess(); render();
+	};
+	img.src = P.src;
+	function solve(A, b) { // Gaussian elimination with partial pivoting
+		const n = b.length;
+		for (let i = 0; i < n; i++) {
+			let m = i; for (let r = i + 1; r < n; r++) if (Math.abs(A[r][i]) > Math.abs(A[m][i])) m = r;
+			[A[i], A[m]] = [A[m], A[i]]; [b[i], b[m]] = [b[m], b[i]];
+			for (let r = i + 1; r < n; r++) { const f = A[r][i] / A[i][i]; for (let c = i; c < n; c++) A[r][c] -= f * A[i][c]; b[r] -= f * b[i]; }
+		}
+		const x = new Array(n).fill(0);
+		for (let i = n - 1; i >= 0; i--) { let s = b[i]; for (let c = i + 1; c < n; c++) s -= A[i][c] * x[c]; x[i] = s / A[i][i]; }
+		return x;
+	}
+	function homography(from, to) { // maps from[k] -> to[k]
+		const A = [], b = [];
+		for (let k = 0; k < 4; k++) {
+			const [x, y] = from[k], [u, v] = to[k];
+			A.push([x, y, 1, 0, 0, 0, -u * x, -u * y]); b.push(u);
+			A.push([0, 0, 0, x, y, 1, -v * x, -v * y]); b.push(v);
+		}
+		const h = solve(A, b); return [...h, 1];
+	}
+	function render() {
+		if (!pix) return;
+		sctx.drawImage(img, 0, 0, src.width, src.height);
+		sctx.strokeStyle = "#1d7a3e"; sctx.lineWidth = 3; sctx.beginPath();
+		pts.forEach(([x, y], k) => k ? sctx.lineTo(x * scale, y * scale) : sctx.moveTo(x * scale, y * scale)); sctx.closePath(); sctx.stroke();
+		pts.forEach(([x, y], k) => {
+			sctx.fillStyle = "#1d7a3e"; sctx.beginPath(); sctx.arc(x * scale, y * scale, 15, 0, 7); sctx.fill();
+			sctx.fillStyle = "#fff"; sctx.font = "bold 16px JetBrains Mono, monospace"; sctx.textAlign = "center"; sctx.textBaseline = "middle";
+			sctx.fillText(["TL", "TR", "BR", "BL"][k], x * scale, y * scale);
+		});
+		const Hm = homography([[0, 0], [N, 0], [N, N], [0, N]], pts); // output square -> photo (inverse mapping)
+		const out = dctx.createImageData(N, N), o = out.data;
+		for (let v = 0; v < N; v++) for (let u = 0; u < N; u++) {
+			const w = Hm[6] * u + Hm[7] * v + 1, x = (Hm[0] * u + Hm[1] * v + Hm[2]) / w, y = (Hm[3] * u + Hm[4] * v + Hm[5]) / w;
+			const i = 4 * (v * N + u);
+			if (x < 0 || y < 0 || x >= W - 1 || y >= H - 1) { o[i] = 232; o[i + 1] = 225; o[i + 2] = 210; o[i + 3] = 255; continue; }
+			const x0 = x | 0, y0 = y | 0, fx = x - x0, fy = y - y0;
+			for (let c = 0; c < 3; c++) {
+				const a = pix[4 * (y0 * W + x0) + c], b = pix[4 * (y0 * W + x0 + 1) + c], cc = pix[4 * ((y0 + 1) * W + x0) + c], d = pix[4 * ((y0 + 1) * W + x0 + 1) + c];
+				o[i + c] = (a * (1 - fx) + b * fx) * (1 - fy) + (cc * (1 - fx) + d * fx) * fy;
+			}
+			o[i + 3] = 255;
+		}
+		const t = document.createElement("canvas"); t.width = N; t.height = N; t.getContext("2d").putImageData(out, 0, 0);
+		dctx.drawImage(t, 0, 0, dst.width, dst.height);
+		dctx.strokeStyle = "rgba(194,59,34,.9)";
+		for (let k = 0; k <= 9; k++) {
+			const p = k * dst.width / 9; dctx.lineWidth = k % 3 ? 1.5 : 3;
+			dctx.beginPath(); dctx.moveTo(p, 0); dctx.lineTo(p, dst.height); dctx.moveTo(0, p); dctx.lineTo(dst.width, p); dctx.stroke();
+		}
+	}
+	function animateTo(target) {
+		const start = pts.map(p => [...p]), t0 = performance.now();
+		function step(now) {
+			const t = Math.min(1, (now - t0) / 700), e = 1 - Math.pow(1 - t, 4);
+			pts = start.map((p, k) => [p[0] + (target[k][0] - p[0]) * e, p[1] + (target[k][1] - p[1]) * e]);
+			render(); if (t < 1) requestAnimationFrame(step);
+		}
+		requestAnimationFrame(step);
+	}
+	function mess() { pts = P.found.map(([x, y], k) => [x + [40, -35, -30, 45][k], y + [35, 40, -40, -30][k]]); }
+	document.getElementById("wpSnap").onclick = () => animateTo(P.found);
+	document.getElementById("wpMess").onclick = () => { const old = pts; mess(); const t = pts; pts = old; animateTo(t); };
+	let drag = -1;
+	function pos(e) { const r = src.getBoundingClientRect(); return [(e.clientX - r.left) / r.width * W, (e.clientY - r.top) / r.height * H]; }
+	src.addEventListener("pointerdown", e => {
+		const [x, y] = pos(e); let best = 1e9;
+		pts.forEach(([px, py], k) => { const d = Math.hypot(px - x, py - y); if (d < best) { best = d; drag = k; } });
+		if (best > 30) drag = -1; else src.setPointerCapture(e.pointerId);
+	});
+	src.addEventListener("pointermove", e => { if (drag < 0) return; const [x, y] = pos(e); pts[drag] = [Math.max(0, Math.min(W, x)), Math.max(0, Math.min(H, y))]; render(); });
+	src.addEventListener("pointerup", () => { drag = -1; });
+})();
+
+/* ---------------- step 5: classifier comparison ---------------- */
+(function () {
+	const names = ["KNN", "SVM", "MLP", "KNN + PCA", "SVM + PCA", "MLP + PCA"];
+	const sets = {
+		val: { v: [0.990, 0.992, 0.986, 0.992, 0.995, 0.988], note: "<b>Validation (1440 digits, 4 unseen fonts):</b> SVM + PCA best → used by the reader. PCA helps all three a little." },
+		ours: { v: [1, 1, 1, 1, 1, 1], note: "<b>Our photos (576 digits):</b> all six perfect — but only 32 different printed digits, so this cannot rank them." },
+		stress: { v: [1.000, 0.994, 0.999, 1.000, 0.996, 0.995], note: "<b>Stress test (1780 digits, 12 new fonts):</b> KNN reads every digit; SVM is now last. The ranking flips." },
+	};
+	const box = document.getElementById("clfBars"), rows = {};
+	names.forEach(n => {
+		const r = document.createElement("div"); r.className = "bar";
+		r.innerHTML = `<span>${n}</span><div class="track"><div class="fill"></div></div><span class="val">–</span>`;
+		box.appendChild(r); rows[n] = r;
+	});
+	function set(key) {
+		const s = sets[key], order = names.map((n, i) => [n, s.v[i]]).sort((a, b) => b[1] - a[1]);
+		const best = order[0][1];
+		order.forEach(([n, v], k) => {
+			const r = rows[n]; r.style.top = (k * 76) + "px";
+			const f = r.querySelector(".fill"); f.className = "fill" + (v === best ? " g" : "");
+			f.style.width = Math.max(2, (v - 0.98) / 0.02 * 100) + "%";
+			r.querySelector(".val").textContent = v.toFixed(3);
+		});
+		document.getElementById("clfNote").innerHTML = s.note;
+		document.querySelectorAll("#clfSeg button").forEach(b => b.classList.toggle("on", b.dataset.s === key));
+	}
+	document.querySelectorAll("#clfSeg button").forEach(b => b.addEventListener("click", () => set(b.dataset.s)));
+	const idx = slides.indexOf(box.closest(".slide"));
+	enterHooks[idx] = () => { names.forEach(n => rows[n].querySelector(".fill").style.width = "0"); setTimeout(() => set("val"), 450); };
+	names.forEach((n, k) => rows[n].style.top = (k * 76) + "px");
+})();
+
+/* ---------------- step 6: backtracking demo ---------------- */
+(function () {
+	const g = document.getElementById("solveGrid"), cells = [];
+	for (let i = 0; i < 81; i++) { const d = document.createElement("div"); g.appendChild(d); cells.push(d); }
+	let grid, events, pos, running = false, steps = 0, backs = 0, mrv = true;
+	function reset() {
+		running = false; grid = GIVENS.split("").map(Number); steps = backs = 0; pos = 0;
+		cells.forEach((c, i) => { c.textContent = grid[i] || ""; c.className = ""; });
+		document.getElementById("svSteps").textContent = 0; document.getElementById("svBack").textContent = 0;
+		events = record(GIVENS.split("").map(Number), mrv);
+		document.getElementById("svGo").textContent = "Solve ▶";
+	}
+	function options(b, i) {
+		const r = Math.floor(i / 9), c = i % 9, used = new Set();
+		for (let k = 0; k < 9; k++) { used.add(b[r * 9 + k]); used.add(b[k * 9 + c]); }
+		const br = r - r % 3, bc = c - c % 3;
+		for (let y = 0; y < 3; y++) for (let x = 0; x < 3; x++) used.add(b[(br + y) * 9 + bc + x]);
+		return [1, 2, 3, 4, 5, 6, 7, 8, 9].filter(v => !used.has(v));
+	}
+	function record(b, mrv) { // backtracking; mrv = always the empty cell with the fewest options (as in solver.py)
+		const ev = [];
+		(function rec() {
+			let best = -1, bestOpts = null;
+			for (let i = 0; i < 81; i++) if (!b[i]) {
+				const o = options(b, i);
+				if (!mrv) { best = i; bestOpts = o; break; }
+				if (!bestOpts || o.length < bestOpts.length) { best = i; bestOpts = o; if (o.length === 0) break; }
+			}
+			if (best < 0) return true;
+			for (const v of bestOpts) { b[best] = v; ev.push([best, v]); if (rec()) return true; b[best] = 0; ev.push([best, 0]); }
+			return false;
+		})();
+		return ev;
+	}
+	function tick() {
+		if (!running) return;
+		const per = +document.getElementById("svSpeed").value;
+		for (let k = 0; k < per && pos < events.length; k++, pos++) {
+			const [i, v] = events[pos];
+			cells.forEach(c => c.classList.remove("try"));
+			if (v) { cells[i].textContent = v; cells[i].className = "ans try"; steps++; }
+			else { cells[i].textContent = ""; cells[i].className = "back"; backs++; setTimeout(() => cells[i].classList.remove("back"), 300); }
+		}
+		document.getElementById("svSteps").textContent = steps; document.getElementById("svBack").textContent = backs;
+		if (pos >= events.length) { running = false; cells.forEach(c => c.classList.remove("try")); document.getElementById("svGo").textContent = "Solved ✓"; return; }
+		setTimeout(tick, 60);
+	}
+	document.getElementById("svGo").onclick = () => { if (pos >= events.length) return; running = !running; document.getElementById("svGo").textContent = running ? "Pause ❚❚" : "Solve ▶"; tick(); };
+	document.getElementById("svReset").onclick = reset;
+	document.querySelectorAll("#svMode button").forEach(b => b.addEventListener("click", () => {
+		mrv = b.dataset.m === "mrv"; document.querySelectorAll("#svMode button").forEach(x => x.classList.toggle("on", x === b));
+		document.getElementById("svSpeed").value = mrv ? 1 : 120; document.getElementById("svSpeedV").value = mrv ? 1 : 120; reset();
+	}));
+	document.getElementById("svSpeed").oninput = e => { document.getElementById("svSpeedV").value = e.target.value; };
+	reset();
+	const idx = slides.indexOf(g.closest(".slide"));
+	leaveHooks[idx] = () => { running = false; };
+})();
+
+/* ---------------- flatten compare slider ---------------- */
+(function () {
+	const c = document.getElementById("cmp"), after = c.querySelector(".after"), knob = c.querySelector(".knob");
+	let down = false;
+	function setX(e) { const r = c.getBoundingClientRect(); const p = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * 100;
+		after.style.clipPath = `inset(0 0 0 ${p}%)`; knob.style.left = p + "%"; }
+	c.addEventListener("pointerdown", e => { down = true; c.setPointerCapture(e.pointerId); setX(e); });
+	c.addEventListener("pointermove", e => { if (down) setX(e); });
+	c.addEventListener("pointerup", () => { down = false; });
+	const idx = slides.indexOf(c.closest(".slide"));
+	enterHooks[idx] = () => { // a short sweep so the audience sees both sides
+		const t0 = performance.now();
+		(function sweep(now) { const t = Math.min(1, (now - t0) / 1800); const p = 50 + 38 * Math.sin(t * Math.PI * 2) * (1 - t);
+			after.style.clipPath = `inset(0 0 0 ${p}%)`; knob.style.left = p + "%"; if (t < 1) requestAnimationFrame(sweep); })(t0);
+	};
+})();
+
+/* ---------------- live video ---------------- */
+(function () {
+	const v = document.getElementById("liveVideo"), idx = slides.indexOf(v.closest(".slide"));
+	v.addEventListener("timeupdate", () => { if (v.currentTime >= 58) v.currentTime = 36; });
+	enterHooks[idx] = () => { v.currentTime = 36; v.play().catch(() => {}); };
+	leaveHooks[idx] = () => v.pause();
+})();
+
+/* ---------------- results counters ---------------- */
+(function () {
+	const spans = [...document.querySelectorAll("[data-count]")], idx = slides.indexOf(spans[0].closest(".slide"));
+	enterHooks[idx] = () => {
+		const t0 = performance.now();
+		(function step(now) {
+			const t = Math.min(1, (now - t0 - 500) / 1400), e = t <= 0 ? 0 : 1 - Math.pow(1 - t, 3);
+			spans.forEach(s => s.textContent = Math.round(+s.dataset.count * e));
+			if (t < 1) requestAnimationFrame(step);
+		})(t0);
+	};
+})();
+
+/* ---------------- failure lightbox ---------------- */
+(function () {
+	const lb = document.getElementById("lightbox");
+	document.querySelectorAll(".gallery .card").forEach(c => c.addEventListener("click", () => { lb.querySelector("img").src = c.dataset.img; lb.classList.add("on"); }));
+	lb.addEventListener("click", () => lb.classList.remove("on"));
+})();
+
+show(Math.max(0, (parseInt(location.hash.slice(1)) || 1) - 1));
+</script>
+</body>
+</html>

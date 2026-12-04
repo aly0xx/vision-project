@@ -30,7 +30,7 @@ FIGURES = ["step1_thresholds.png", "step2_grid.png", "step3_warp.png", "step4_li
 		   "failure2_broken_stroke.png", "failure3_digit_cut_by_margin.png", "failure4_mirrored_photo.png",
 		   "failure5_page_edge.png", "failure6_unseen_font_three.png", "flatten_example.png", "fourier_cell_size.png",
 		   "stress_results.png", "solved_puzzle01.png", "solved_puzzle01_flip_rot-20.png",
-		   "stress_solved_synth20_tilted.jpg", "stress_solved_synth50_curved.jpg", "stress_solved_synth35_light.jpg"]
+		   "stress_solved_synth20_tilted.jpg", "stress_solved_synth50_curved.jpg", "stress_solved_synth01_easy.jpg"]
 
 
 def data_url(path):
@@ -44,6 +44,11 @@ def main():
 			shutil.copy(RESULTS_DIR / name, ASSETS / name)
 		else:
 			print("missing", name)
+
+	# trim the white margin matplotlib leaves around the single-panel figure
+	fig = cv2.imread(str(ASSETS / "failure5_page_edge.png"))
+	ys, xs = np.where(fig.min(axis=2) < 245)
+	cv2.imwrite(str(ASSETS / "failure5_page_edge.png"), fig[max(ys.min() - 8, 0):ys.max() + 8, max(xs.min() - 8, 0):xs.max() + 8])
 
 	# before / after flattening (same curved stress photo as the report figure)
 	img = load_photo(OUT_DIR / "synth50_curved.jpeg")
