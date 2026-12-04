@@ -19,16 +19,20 @@
 
 <p>Input: a phone photo of a printed sudoku. Output: the same photo with the missing digits drawn in, and the solved
 9x9 grid. Everything is our own code (OpenCV, NumPy, Matplotlib, scikit-learn), no pretrained models or ready-made
-solvers. <code>python main.py</code> runs the whole project (about 2 minutes on CPU).</p>
+solvers. <code>python main.py</code> runs the whole project (about 4 minutes on CPU). Besides the required
+steps we did all three stretch goals (tilted and curved pages, cell size from the Fourier spectrum, live video) and
+tested the pipeline on 60 synthetic photos of new puzzles in fonts it never saw.</p>
 
 <table>
 	<tr><th>Step</th><th>Method</th><th>Lectures</th></tr>
 	<tr><td>1 Threshold</td><td>grayscale, 5x5 Gaussian, adaptive Gaussian threshold (block 15, C 8)</td><td>03, 05</td></tr>
-	<tr><td>2 Grid</td><td>largest contour -> convex hull -> 4 corners; Canny + Hough as fallback; Harris as a check</td><td>04b, 06, 07, 08</td></tr>
-	<tr><td>3 Warp</td><td>homography to a 450x450 square, 81 cells, inverse kept for step 6</td><td>13</td></tr>
+	<tr><td>2 Grid</td><td>up to 8 large contours -> convex hull -> 4 corners, best grid-line score wins; Canny + Hough as fallback; Harris as a check</td><td>04b, 06, 07, 08</td></tr>
+	<tr><td>3 Warp</td><td>homography to a 450x450 square, 81 cells, inverse kept for step 6; curved page: 20 grid lines followed, each cell remapped</td><td>04, 13</td></tr>
 	<tr><td>4 Cells</td><td>grid lines removed with opening, red ink masked, connected components, 28x28 crop</td><td>04, 04b</td></tr>
 	<tr><td>5 Digits</td><td>KNN, SVM, MLP, each with and without PCA, trained on synthetic digits</td><td>06, 10, 11</td></tr>
 	<tr><td>6 Solve</td><td>8 orientations tried, backtracking (fewest options first), drawn back with the inverse homography</td><td>13</td></tr>
+	<tr><td>Fourier (stretch)</td><td>2D FFT of the threshold image, harmonic product along the line direction: cell size and angle</td><td>03</td></tr>
+	<tr><td>Live (stretch)</td><td>grid found every frame; read once when the corners are still; answer redrawn with each frame's homography</td><td>13</td></tr>
 </table>
 
 <h3>Data</h3>
@@ -41,11 +45,19 @@ with the same transform for the copies.</p>
 	<tr><td>train</td><td>synthetic, 16 fonts (5 Hershey + 11 free TrueType)</td><td>5760</td><td>training</td></tr>
 	<tr><td>validation</td><td>synthetic, 4 other fonts</td><td>1440</td><td>all tuning</td></tr>
 	<tr><td>test</td><td>real digits cut from the 18 photos</td><td>576</td><td>final numbers only</td></tr>
+	<tr><td>stress test</td><td>synthetic photos: 60 new puzzles, 12 fonts not used for training, simulated phone camera</td><td>60 photos, 1780 digits</td><td>evaluation only</td></tr>
 </table>
+<p>The handout asks for 15 different puzzles; so far we have one. To still measure the pipeline on puzzles and fonts
+it has never seen, <code>synth_photos.py</code> makes a stress test: 60 new puzzles (each with a unique solution),
+printed in 12 system fonts that are not training fonts, on a page with a title and text, then "photographed": tilt,
+rotation, uneven light and a shadow, blur, noise, JPEG, and for 15 of them a bent page. True corners and digits come
+with each photo. It is not collected data, so we report it separately and never train or tune on it. For more real
+photos, <code>add_photo.py</code> writes suggested corners and digits to check by hand, and puzzles listed in
+<code>data/train_puzzles.txt</code> add their real digits to training while all their photos leave the test set.</p>
 <p>Validation is split by font (like the plan's split by puzzle), so it measures reading a font the model has not seen.
 Synthetic digits are drawn with random size, position, rotation, shear, stretch, blur, noise and contrast, then go
 through exactly the same step 4 code as the real cells.</p>
-<img src="figures/synthetic_raw.png" style="max-height: 70mm">
+<img src="figures/synthetic_raw.png" style="max-height: 38mm">
 
 <h3>Step 1: Threshold</h3>
 <p>The left side of the page is darker and light shows through from the back. Global T = 127 breaks the lines on the
@@ -57,7 +69,7 @@ back of the page, C = 8 removes it. Grid detection with each threshold (same ste
 	<tr><td>Grids detected</td><td>2/18</td><td>18/18</td><td>18/18</td></tr>
 	<tr><td>Mean corner error</td><td>0.06 cells</td><td>0.10 cells</td><td>0.08 cells</td></tr>
 </table>
-<img src="figures/step1_thresholds.png" style="max-height: 95mm">
+<img src="figures/step1_thresholds.png" style="max-height: 62mm">
 
 <h3>Step 2: Find the grid</h3>
 <p>Detected = all 4 corners within 1/4 cell of the hand-marked corners.</p>
@@ -74,12 +86,17 @@ Each candidate is checked: warp the binary image and compare the white pixels on
 white pixels between them; below 0.3 it is rejected. On the original photo Harris and Hough corners are 4.5 px apart on
 average. For rotated grids we group Hough lines by the most common angle and the angle 90 degrees from it, instead of
 fixed near-horizontal / near-vertical groups, which failed at 20 and 30 degrees.</p>
+<p>The stress test showed a problem our close-up photo could not: on a larger photo of the whole page the largest
+contour is the page border (failure 5). Its grid score is low and Hough failed too, so only 24/60 stress grids were
+found. Now up to 8 contours larger than 2% of the image become 4-corner candidates, on a copy of at most 1000 px
+(also 3x faster), and the one with the best grid-line score wins: 60/60 (mean error 0.06 cells), our photos still
+18/18.</p>
 
 <h3>Step 3: Warp</h3>
 <p>Corners are sorted by angle around their center, starting from the one with the smallest x + y. The sum/difference
 trick from the notes breaks near 45 degrees. getPerspectiveTransform + warpPerspective to 450x450 (50 px cells), and
 the inverse matrix is kept for step 6.</p>
-<img src="figures/step3_warp.png" style="max-height: 60mm">
+<img src="figures/step3_warp.png" style="max-height: 44mm">
 
 <h3>Step 4: Cells</h3>
 <p>Grid lines are removed before cutting: opening with a 1x45 and a 45x1 line kernel keeps only the lines (no digit
@@ -90,7 +107,7 @@ gets a 2x2 opening, then connected components: keep components with 2% to 60% of
 30% of the cell, not a full-width line, and center in the middle 60%. The one nearest the center is the digit; pieces
 that overlap its box (3 px margin) are joined back (failure 2), thin dashes are not. No component = empty. The crop is
 padded to a square and resized to 20x20 inside 28x28.</p>
-<img src="figures/step4_lines_removed.png" style="max-height: 62mm">
+<img src="figures/step4_lines_removed.png" style="max-height: 44mm">
 <p>Empty / filled accuracy: 100% (1458/1458 cells). Without the 2x2 opening it is also 100%, because line removal
 already cleans the cells. Before line removal the opening was needed.</p>
 
@@ -113,15 +130,17 @@ them: SVM + PCA is best (0.995), MLP worst (0.986). PCA helped all three a littl
 <p>MLP: ReLU, softmax output, cross-entropy, Adam (lr 0.001, batch 64), 40 epochs, trained one epoch at a time with
 partial_fit. Training loss goes to almost 0 while validation loss stops at about 0.04 to 0.05 after epoch 15, so it
 over-fits a little; we keep the epoch with the lowest validation loss.</p>
-<img src="figures/step5_training.png" style="max-height: 55mm">
+<img src="figures/step5_training.png" style="max-height: 40mm">
 <p>Fonts matter most. With only OpenCV's Hershey fonts the model learned their shapes (flat-topped 3, 1 with a base)
-and read 3 as 8 and 6 as 5. SVM test accuracy by training fonts:</p>
+and misread 47 of the 90 printed 1s as 4. SVM test accuracy by training fonts:</p>
 <table>
 	<tr><th>Training fonts</th><th>Hershey only (4)</th><th>4 TrueType</th><th>Hershey + 4 TrueType</th><th>all 16</th></tr>
-	<tr><td>Test acc</td><td>0.833</td><td>1.000</td><td>1.000</td><td>1.000</td></tr>
+	<tr><td>Test acc</td><td>0.918</td><td>1.000</td><td>0.960</td><td>1.000</td></tr>
 </table>
-<p>4 TrueType fonts are already enough for our puzzle, but our puzzle is in a Helvetica-like font and two training
-fonts (Nimbus Sans, Liberation Sans) are Helvetica / Arial clones. We keep all 16 for other fonts.</p>
+<p>4 TrueType fonts are already enough for our puzzle, which is in a Helvetica-like font, and two training fonts
+(Nimbus Sans, Liberation Sans) are Helvetica / Arial clones. Adding the 4 Hershey fonts to them even lowers the
+accuracy, because at equal size their odd shapes take a large share of the training set. With all 16 fonts it is
+1.000 again; we keep all 16 for other puzzles' fonts.</p>
 
 <h3>Step 6: Orientation, solve, draw</h3>
 <p>The warped grid can be rotated or mirrored (rotated photo, or a front camera that mirrors). We read the cells in all
@@ -133,7 +152,7 @@ changed one at a time to their second choice, and a change is kept only if the p
 Our first version accepted any change that made the grid solvable (5 tries); with it, 5 photos with a single misread
 digit were still not solved correctly. In the final runs no retry was needed. Each empty cell center is mapped back with the
 inverse homography and the digit is drawn there, scaled to the cell size in the photo.</p>
-<img src="figures/solved_puzzle01_flip_rot-20.png" style="max-height: 85mm">
+<img src="figures/solved_puzzle01_flip_rot-20.png" style="max-height: 50mm">
 
 <h3>Results</h3>
 <table>
@@ -144,30 +163,97 @@ inverse homography and the digit is drawn there, scaled to the cell size in the 
 	<tr><td>Puzzles solved correctly end to end</td><td>18/18</td></tr>
 </table>
 
+<h3>Stress test: new puzzles, unseen fonts</h3>
+<p>Same numbers on the 60 synthetic photos (<code>stress_test.py</code>), digits from correctly found grids.</p>
+<table>
+	<tr><th></th><th>easy</th><th>tilted 20-40&deg;</th><th>uneven light</th><th>curved page</th><th>all</th></tr>
+	<tr><td>grid detected</td><td>15/15</td><td>15/15</td><td>15/15</td><td>15/15</td><td>60/60</td></tr>
+	<tr><td>empty / filled</td><td>1.000</td><td>0.999</td><td>1.000</td><td>1.000</td><td>1.000</td></tr>
+	<tr><td>KNN / KNN + PCA</td><td>1.000</td><td>1.000</td><td>1.000</td><td>1.000</td><td>1.000</td></tr>
+	<tr><td>SVM</td><td>0.993</td><td>0.998</td><td>0.991</td><td>0.996</td><td>0.994</td></tr>
+	<tr><td>SVM + PCA (reader)</td><td>0.998</td><td>0.998</td><td>0.991</td><td>0.996</td><td>0.996</td></tr>
+	<tr><td>MLP</td><td>1.000</td><td>0.998</td><td>0.998</td><td>1.000</td><td>0.999</td></tr>
+	<tr><td>MLP + PCA</td><td>0.996</td><td>0.998</td><td>0.991</td><td>0.996</td><td>0.995</td></tr>
+	<tr><td>solved, homography only</td><td>14/15</td><td>15/15</td><td>14/15</td><td>11/15</td><td>54/60</td></tr>
+	<tr><td>solved, with flattening</td><td>14/15</td><td>15/15</td><td>14/15</td><td>14/15</td><td>57/60</td></tr>
+</table>
+<img src="figures/stress_results.png" style="max-height: 44mm">
+<p>Here the classifiers do separate, and not in the validation order: KNN (k = 1) reads all 1780 digits, MLP
+0.999, SVM + PCA 0.996, SVM 0.994, although SVM + PCA was best on validation. The stress fonts are clean print, so
+almost every digit has a very close training digit, and 1-NN simply copies its label. The SVM draws one smooth
+boundary per pair of digits, and a font whose 3 has a flat top bar falls on the 5 side of it (failure 6). We did not
+switch the reader to KNN after seeing this, because that would be tuning on the test set; and KNN with k = 1 gives no
+real confidence for the orientation search. Unsolved: 3 of 60, each with 2 to 4 misread digits; retrying the least
+sure digits one at a time cannot fix several wrong digits at once. Time: about 0.4 s per photo.</p>
+
+<h3>Stretch goals</h3>
+<p><b>Tilted and curved pages.</b> Tilted pages (20 to 40 degrees) only need the homography: 15/15 solved. On a bent
+page the four corners are right but the lines between them curve, so cells near the bend are cut in the wrong place
+and the bent outer row can leave the 450x450 square. <code>flatten.py</code> warps with a 30 px margin, keeps the
+line pieces with a 21 px opening (as in step 4), follows each of the 10 horizontal and 10 vertical lines strip by
+strip inside a band around its expected position, fits a parabola (refit without points more than 3 px off),
+intersects the lines into a 10x10 mesh and remaps every cell from its own four corners (bilinear) onto the regular
+grid. The drawn answer goes back through the same mesh. If fewer than 12 lines are found or the page is already flat
+(&lt; 2 px), the plain warp is kept. Curved photos solved: 11/15 -> 14/15; nothing else got worse.</p>
+<img src="figures/flatten_example.png" style="max-height: 42mm">
+<p><b>Cell size from the Fourier spectrum.</b> Grid lines repeat every cell, so the threshold image has peaks at
+multiples of 1/cell in the two line directions. <code>fourier.py</code> takes the 2D FFT (Hann window), finds the
+line direction from the strongest peak, then picks the cell frequency f along it with a harmonic product
+S(f)&middot;S(2f)&middot;S(3f). Taking only the strongest peak picked a harmonic (half or a third of the cell) on most
+photos; the product needs the 2nd and 3rd harmonic as well. No corners are used. Within 10% of the cell size from the
+true corners: our photos 18/18 (median error 5.9%), stress photos 47/60 (median 2.5%). All misses are tilted photos: with perspective the
+cell size changes across the image, so the peak smears.</p>
+<img src="figures/fourier_cell_size.png" style="max-height: 40mm">
+<p><b>Live video mode.</b> <code>live.py</code> (webcam or video file) finds the grid in every frame. When the four
+corners have moved less than 6 px for 4 frames, it reads and solves the puzzle once; from then on the answer is drawn
+on every frame with that frame's homography, from lightly smoothed corners, so the digits stay on the page while the
+phone moves. After 15 frames without a grid it starts over. Tested on a simulated hand-held camera (22 s, new puzzle
+in an unseen font, tilt, rotation, zoom, shake and changing light): the grid was found in all 550 frames, the puzzle was read after 4 still frames and the answer stayed on the page in every later frame. It runs at about 55 frames per
+second on a laptop CPU (1280x720). The demo video shows it.</p>
+
 <h3>Failure cases</h3>
-<p>All four happened while building the pipeline; <code>failures.py</code> makes each figure again.</p>
+<p>Cases 1 to 4 happened while building the pipeline, 5 and 6 in the stress test; <code>failures.py</code> makes
+each figure again.</p>
 <div class="keep"><p><b>1. Hough corners on a curved page.</b> The top edge bends, so the outermost straight Hough line cuts below the
 true corner on one side. Hough found only 9/18 grids within 1/4 cell; fixed by using the contour first.</p>
-<img src="figures/failure1_hough_curved_page.png" style="max-height: 62mm"></div>
+<img src="figures/failure1_hough_curved_page.png" style="max-height: 44mm"></div>
 <div class="keep"><p><b>2. Broken stroke.</b> The threshold broke the bottom tail off a 3. Keeping only the largest component gave a 9;
 joining pieces that overlap the digit's box gives a 3.</p>
-<img src="figures/failure2_broken_stroke.png" style="max-height: 52mm"></div>
+<img src="figures/failure2_broken_stroke.png" style="max-height: 34mm"></div>
 <div class="keep"><p><b>3. Digit cut by the cell margin.</b> Because of the curl, digits near the top sit low in their cells. The old 10%
 margin cut the 9's tail, and it was read as 8 in the rotated copies. Removing the grid lines first allows a 5% margin.</p>
-<img src="figures/failure3_digit_cut_by_margin.png" style="max-height: 45mm"></div>
+<img src="figures/failure3_digit_cut_by_margin.png" style="max-height: 30mm"></div>
 <div class="keep"><p><b>4. Mirrored photo.</b> Read as it is, a mirrored grid gives nonsense (mostly 8 and 9) and the solver fails. The
 correct orientation has clearly the highest confidence (0.99, next best 0.83). The puzzle's givens are symmetric under
 180 degree rotation, so the empty / filled pattern alone could not tell the orientation.</p>
-<img src="figures/failure4_mirrored_photo.png" style="max-height: 55mm"></div>
+<img src="figures/failure4_mirrored_photo.png" style="max-height: 40mm"></div>
+<div class="keep"><p><b>5. Page edge taken for the grid.</b> A photo of the whole page: the largest contour is the page,
+not the grid (grid score 0.09). Found by the stress test (24/60 grids), fixed by scoring several contours (step 2).</p>
+<img src="figures/failure5_page_edge.png" style="max-height: 40mm"></div>
+<div class="keep"><p><b>6. A 3 from an unseen font.</b> Candara's 3 has a flat top bar. SVM + PCA reads three of them as
+5, with low confidence (0.54 to 0.62); KNN reads them right. Four wrong digits are too many for the retry, so 2 stress
+puzzles in this font are not solved. Training fonts with a flat-topped 3 should fix it; we have not tested that.</p>
+<img src="figures/failure6_unseen_font_three.png" style="max-height: 26mm"></div>
 
 <h3>Limitations</h3>
 <ul>
 	<li>Only one real puzzle. The 576 test digits are 32 printed digits in 18 orientations, so the perfect test scores
 	show the pipeline handles rotation and mirroring; they say little about new fonts or puzzles. More photos are needed.</li>
 	<li>The rotated copies come from the same pixels, so they have the same lighting, blur and curl.</li>
-	<li>The page curl is handled by cleaning, not by un-curling the page. A stronger curl would break the square warp.</li>
-	<li>Not attempted: strongly tilted pages, Fourier cell size, live video.</li>
+	<li>The stress test is synthetic: real cameras add lens blur, glare, folds and handwriting that our simulation only
+	partly copies. It tells us what generalises, not the accuracy on real photos.</li>
+	<li>Flattening fits one parabola per line, so it handles a smooth bend but not a fold or a strong curl at a corner.</li>
+	<li>Fourier cell size is off by more than 10% on strongly tilted photos (perspective).</li>
+	<li>The live mode was tested on a simulated camera and on video files; it re-reads only when the grid is lost.</li>
 </ul>
+
+<h3>Use of AI tools</h3>
+<p>Following the course policy (Lecture 01), we state that we used an AI assistant (Claude by Anthropic, through
+Claude Code). We used it to check our code and report against the handout, to help write and debug the stretch-goal
+code (<code>flatten.py</code>, <code>fourier.py</code>, <code>live.py</code>), the stress test
+(<code>synth_photos.py</code>, <code>stress_test.py</code>), the grid-candidate fix in <code>grid.py</code>, the
+labelling helper and the demo-video script, and to help edit this report. Every method is one from the course, every
+number in this report comes from running our code, and we have checked and can explain each part.</p>
 
 </body>
 </html>

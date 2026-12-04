@@ -1,5 +1,6 @@
-# Step 5: trains KNN, SVM and a small neural network on synthetic digits, each with and without PCA.
-# Settings are tuned on the validation set only, then every model is tested once on the real photo digits.
+# Step 5: trains KNN, SVM and a small neural network on synthetic digits (plus the real digits of the training
+# puzzles listed in data/train_puzzles.txt, if any), each with and without PCA. Settings are tuned on the
+# validation set only, then every model is tested once on the real digits of the test puzzles.
 
 import copy
 import pickle
@@ -13,7 +14,7 @@ from sklearn.neural_network import MLPClassifier
 from sklearn.pipeline import make_pipeline
 from sklearn.svm import SVC
 
-from dataset import load_real, load_synthetic
+from dataset import load_real, load_synthetic, split_photos
 from utils import BASE_DIR, RESULTS_DIR
 
 
@@ -86,8 +87,20 @@ def tune_mlp(options, n_pca, data):
 	return best
 
 
+def add_real_training_digits(data):
+	"""Adds the real digits of the training puzzles (data/train_puzzles.txt) to the synthetic training set."""
+	train_photos, _ = split_photos()
+	if not train_photos:
+		print("no training puzzles listed in data/train_puzzles.txt: training on synthetic digits only")
+		return data
+	X_real, y_real, names = load_real(train_photos)
+	print(f"adding {len(y_real)} real digits from {len(set(names))} training photos")
+	X_train, X_val, y_train, y_val = data
+	return np.vstack([X_train, X_real]), X_val, np.concatenate([y_train, y_real]), y_val
+
+
 def train_all():
-	data = load_synthetic()
+	data = add_real_training_digits(load_synthetic())
 	n_pca, ratios = choose_pca(data[0])
 	print(f"PCA keeps {n_pca} components for 95% of the variance")
 

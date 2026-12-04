@@ -10,6 +10,8 @@ CSCE 4603 course project. Reads a printed Sudoku from a phone photo, solves it a
 
 ## Results
 
+Our photos (18 photos of one printed puzzle: the original plus rotated and flipped copies):
+
 | | |
 |---|---|
 | Grid detection | 18/18 photos, mean corner error 0.08 cells |
@@ -17,17 +19,36 @@ CSCE 4603 course project. Reads a printed Sudoku from a phone photo, solves it a
 | Digit accuracy (KNN, SVM, MLP, each with and without PCA) | 576/576 real test digits for all six, validation 0.986 to 0.995 |
 | Puzzles solved end to end | 18/18 |
 
-All 18 photos come from one printed puzzle (the original plus rotated and flipped copies), so these numbers show the pipeline handles rotation and mirroring but say little about new puzzles. See the report for details.
+Stress test (`stress_test.py`): 60 synthetic photos of 60 different puzzles, printed in 12 fonts never used for training, photographed by a simulated phone camera (easy, tilted 20-40 degrees, uneven light, curved page). These are not collected data and are never used for training or tuning; they show how far the pipeline generalises beyond our one puzzle.
+
+| | easy | tilted | light | curved | all |
+|---|---|---|---|---|---|
+| Grid detection | 15/15 | 15/15 | 15/15 | 15/15 | 60/60 |
+| Digit accuracy, KNN / SVM + PCA | 1.000 / 0.998 | 1.000 / 0.998 | 1.000 / 0.991 | 1.000 / 0.996 | 1.000 / 0.996 |
+| Solved, homography only | 14/15 | 15/15 | 14/15 | 11/15 | 54/60 |
+| Solved, with page flattening | 14/15 | 15/15 | 14/15 | 14/15 | 57/60 |
+
+Stretch goals: tilted and curved pages (`flatten.py`), cell size from the Fourier spectrum (`fourier.py`, 18/18 real photos within 10 %), and a live video mode (`live.py`). See the report for details.
 
 ## Setup and running
 
-Uses the course venv (`../.venv`) with OpenCV, NumPy, Matplotlib, scikit-learn and Pillow.
+Python 3 with OpenCV, NumPy, Matplotlib, scikit-learn and Pillow (the course venv `../.venv` has them). The stress-test photos use fonts that ship with Windows.
 
 ```
-python main.py                      # everything: figures, training, evaluation, failure cases, solved photos
+python main.py                      # everything: figures, training, evaluation, stress test, stretch goals, failure cases, solved photos
 python reader.py path/to/photo.jpeg # solve one photo
+python live.py                      # live mode on webcam 0 (q to quit); python live.py in.mp4 out.mp4 for a video file
+python make_demo_video.py           # results/demo_video.mp4 (1.5 min; run main.py first)
 python make_dataset_zip.py          # sudoku_dataset.zip for the submission
 ```
+
+### Adding a new puzzle photo
+
+```
+python add_photo.py path/to/photo.jpg puzzle02   # copies it, writes suggested corners and digits
+```
+
+Check `results/check_puzzle02.png` and every digit in `data/ground_truth/puzzle02.txt` against the paper puzzle (the suggestions come from our own model). Run `augment.py` for rotated copies. List training puzzles in `data/train_puzzles.txt`: their real digits are added to training and all their photos leave the test set.
 
 Figures and text results go to `results/`, trained models to `models/` (both not committed).
 
@@ -48,6 +69,13 @@ Figures and text results go to `results/`, trained models to `models/` (both not
 | `failures.py` | figures for the failure cases |
 | `augment.py` | rotated and flipped copies of the photos |
 | `run_checkpoint.py` | steps 1-4 only (25 Nov checkpoint) |
+| `synth_photos.py` | synthetic stress-test photos: new puzzles, unseen fonts, simulated phone camera |
+| `stress_test.py` | the evaluation numbers on the synthetic stress-test photos |
+| `flatten.py` | stretch goal: follows the 20 grid lines and flattens a curved page |
+| `fourier.py` | stretch goal: cell size and grid angle from the Fourier spectrum |
+| `live.py` | stretch goal: live video mode with the answer drawn on the moving page |
+| `make_demo_video.py` | builds the demo video |
+| `add_photo.py` | adds a new photo with suggested labels to check |
 | `main.py` | runs everything |
 
 ## Pipeline
@@ -69,6 +97,14 @@ Figures and text results go to `results/`, trained models to `models/` (both not
 ### Step 5: classifiers
 
 ![training](report/figures/step5_training.png)
+
+### Stretch goal: curved pages
+
+![flatten](report/figures/flatten_example.png)
+
+### Stretch goal: Fourier cell size
+
+![fourier](report/figures/fourier_cell_size.png)
 
 ### Step 6: orientation, solve and draw
 

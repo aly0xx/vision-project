@@ -10,6 +10,7 @@ import numpy as np
 
 from cells import ORIENTATIONS, binarize_grid, orient, process_cells, unorient
 from classify import MODELS_PATH
+from flatten import flatten, mesh_point
 from grid import find_grid
 from solver import count_solutions, solve
 from utils import RESULTS_DIR, load_photo, show_images
@@ -35,11 +36,14 @@ def read_cells(binary, model):
 	return grid.reshape(9, 9), probs.reshape(9, 9, 9), confidence
 
 
-def read_puzzle(img, model):
+def read_puzzle(img, model, use_flatten=True):
 	corners, method = find_grid(img)
 	if corners is None:
 		return None
 	warped, H, H_inv = warp_grid(img, corners)
+	mesh = None
+	if use_flatten:
+		warped, mesh = flatten(img, H)
 	binary = binarize_grid(warped)
 
 	best = None
@@ -47,7 +51,7 @@ def read_puzzle(img, model):
 		grid, probs, confidence = read_cells(orient(binary, k, flip), model)
 		if best is None or confidence > best["confidence"]:
 			best = {"grid": grid, "probs": probs, "confidence": confidence, "orientation": (k, flip)}
-	best.update(corners=corners, method=method, warped=warped, H_inv=H_inv)
+	best.update(corners=corners, method=method, warped=warped, H_inv=H_inv, mesh=mesh)
 	return best
 
 
@@ -78,8 +82,9 @@ def draw_solution(img, result, givens, solved, size=450):
 		for c in range(9):
 			if givens_w[r, c] != 0:
 				continue
-			cell = np.array([[[c * step, r * step], [(c + 1) * step, (r + 1) * step],
-							  [(c + 0.5) * step, (r + 0.5) * step]]], dtype=np.float32)
+			mesh = result.get("mesh")
+			cell = np.array([[mesh_point(mesh, c * step, r * step), mesh_point(mesh, (c + 1) * step, (r + 1) * step),
+							  mesh_point(mesh, (c + 0.5) * step, (r + 0.5) * step)]], dtype=np.float32)
 			tl, br, center = cv2.perspectiveTransform(cell, result["H_inv"])[0]
 			cell_size = np.linalg.norm(br - tl) / np.sqrt(2)
 			scale = cell_size / 45
@@ -91,9 +96,9 @@ def draw_solution(img, result, givens, solved, size=450):
 	return out
 
 
-def run(path, model):
-	img = load_photo(path)
-	result = read_puzzle(img, model)
+def run(path, model, use_flatten=True):
+	img = load_photo(path) if not isinstance(path, np.ndarray) else path
+	result = read_puzzle(img, model, use_flatten)
 	if result is None:
 		return None, None
 	givens, solved, changed = solve_with_retries(result["grid"], result["probs"])

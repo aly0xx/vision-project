@@ -1,0 +1,4 @@
+# Puzzles whose real digits are added to the training set (one id per line, e.g. puzzle02).
+# Every photo of a listed puzzle, including its rotated and flipped copies, is left out of the test set.
+# Rule we follow: about a third of the puzzles for training, the rest for testing, chosen before looking at results.
+# puzzle01 is our only puzzle so far, so it stays in the test set and the list is empty.

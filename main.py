@@ -1,5 +1,7 @@
-# Runs the whole project from start to end: figures for steps 1-4, synthetic data, training,
-# evaluation, failure cases, and the solved answer drawn on every photo in data/photos.
+# Runs the whole project from start to end: figures for steps 1-4, synthetic data, training, evaluation,
+# the stress test on synthetic photos, the stretch goals (Fourier cell size, page flattening), failure cases,
+# and the solved answer drawn on every photo in data/photos. The live mode (live.py) and the demo video
+# (make_demo_video.py) are run on their own.
 
 import runpy
 
@@ -8,7 +10,7 @@ from utils import BASE_DIR, PHOTOS_DIR, load_photo, show_images
 
 
 SCRIPTS = ["preprocess.py", "grid.py", "warp.py", "cells.py", "synth_digits.py",
-		   "classify.py", "evaluate.py", "failures.py"]
+		   "classify.py", "evaluate.py", "stress_test.py", "fourier.py", "flatten.py", "failures.py"]
 
 
 def solve_all():

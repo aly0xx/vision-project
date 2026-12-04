@@ -1,13 +1,16 @@
 # Reproduces the failure cases we hit while building the pipeline (for the report), each with a figure:
-# Hough corners on a curved page, a broken stroke, a digit cut by the cell margin, and a mirrored photo.
+# Hough corners on a curved page, a broken stroke, a digit cut by the cell margin, a mirrored photo, and from the
+# stress test (synthetic photos, see synth_photos.py): the page edge taken for the grid, and an unseen font's 3.
 
 import cv2
 import matplotlib.pyplot as plt
 import numpy as np
 
 from augment import load_corners
-from cells import ORIENTATIONS, binarize_grid, clean_cell, find_digit, normalize_digit, orient, red_ink_mask
-from grid import corners_from_contour, corners_from_hough, draw_corners, order_corners
+from cells import (ORIENTATIONS, binarize_grid, clean_cell, find_digit, normalize_digit, orient, process_cells,
+				   red_ink_mask)
+from grid import (corners_from_candidates, corners_from_contour, corners_from_hough, draw_corners, grid_score,
+				  order_corners, working_copy)
 from preprocess import threshold_photo
 from reader import load_model, read_cells
 from utils import PHOTOS_DIR, RESULTS_DIR, load_photo, show_images
@@ -96,6 +99,54 @@ def mirrored_photo(model):
 	print("mirrored photo read without the orientation search:\n", grid)
 
 
+def page_edge_taken_for_grid():
+	"""Our first find_grid took the largest contour of the full-size photo. On a large photo that shows the whole
+	page, the largest contour is the page border; its grid score is low, Hough also failed, and the photo was lost
+	(24/60 stress photos found). Now: several large contours are scored on a working copy of at most 1000 px."""
+	from stress_test import load_set
+	meta = load_set()
+	for m in meta:
+		img = load_photo(m["path"])
+		binary = threshold_photo(img)
+		page = corners_from_contour(binary)
+		old_score = grid_score(binary, order_corners(page)) if page is not None else 0
+		if page is not None and old_score < 0.3:
+			break
+	small, scale = working_copy(img)
+	small_binary = threshold_photo(small)
+	best, score = corners_from_candidates(small_binary)
+	out = draw_corners(draw_corners(img, order_corners(page), (0, 0, 255)), best / scale, (0, 200, 0))
+	show_images([out], [f"{m['name']}: largest contour = page (red, grid score {old_score:.2f}); "
+						f"best of 8 candidates (green, score {score:.2f})"], cols=1,
+				save_as="failure5_page_edge.png")
+
+
+def unseen_font_three():
+	"""The one digit our reader still gets wrong on the stress test: a flat-topped 3 in a font it never saw."""
+	import pickle
+
+	from classify import MODELS_PATH
+	from reader import read_puzzle
+	from stress_test import load_set
+	m = next(m for m in load_set() if m["name"] == "synth11_easy")
+	with open(MODELS_PATH, "rb") as f:
+		models = pickle.load(f)["models"]
+	result = read_puzzle(load_photo(m["path"]), models["SVM + PCA"])
+	k, flip = result["orientation"]
+	digits = process_cells(split_cells(orient(binarize_grid(result["warped"]), k, flip)))
+	wrong = [i for i in range(81) if result["grid"].ravel()[i] != m["truth"].ravel()[i] and digits[i] is not None]
+	right3 = [i for i in range(81) if m["truth"].ravel()[i] == 3 and i not in wrong][:1]
+	images, titles = [], []
+	for i in wrong[:3] + right3:
+		x = digits[i].reshape(1, -1) / 255.0
+		svm = models["SVM + PCA"].predict_proba(x)[0]
+		knn = int(models["KNN"].predict(x)[0])
+		images.append(digits[i])
+		titles.append(f"true {m['truth'].ravel()[i]}: SVM+PCA {np.argmax(svm) + 1} ({svm.max():.2f}), KNN {knn}")
+	show_images(images, titles, cols=len(images), save_as="failure6_unseen_font_three.png")
+	return len(wrong), m["font"]
+
+
 if __name__ == "__main__":
 	RESULTS_DIR.mkdir(exist_ok=True)
 	model = load_model()
@@ -103,4 +154,7 @@ if __name__ == "__main__":
 	broken_stroke(model)
 	digit_cut_by_margin(model)
 	mirrored_photo(model)
-	print("saved results/failure1-4 figures")
+	page_edge_taken_for_grid()
+	n_wrong, font = unseen_font_three()
+	print(f"synth11_easy ({font}): {n_wrong} digits misread by SVM + PCA")
+	print("saved results/failure1-6 figures")

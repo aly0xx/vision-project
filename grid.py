@@ -1,5 +1,5 @@
-# Step 2: find the four outer corners of the grid from the largest contour, with Canny + Hough lines
-# as a fallback. Each result is checked by warping it and testing that grid lines are where we expect.
+# Step 2: find the four outer corners of the grid from the largest contour, then from other large contours
+# (when the page edge is visible), with Canny + Hough lines as the last fallback. Each result is checked by warping it and testing that grid lines are where we expect.
 
 import cv2
 import numpy as np
@@ -131,16 +131,59 @@ def harris_check(img, corners, window=10):
 	return np.array(refined, dtype=np.float32)
 
 
+def quad_from_contour(contour):
+	hull = cv2.convexHull(contour)
+	peri = cv2.arcLength(hull, True)
+	for eps in np.arange(0.01, 0.1, 0.005):
+		approx = cv2.approxPolyDP(hull, eps * peri, True)
+		if len(approx) == 4:
+			return approx.reshape(4, 2).astype(np.float32)
+	return None
+
+
+def corners_from_candidates(binary, max_candidates=8, min_area=0.02):
+	"""Several large contours (not only the outermost one) are turned into quadrilaterals and the one whose
+	warp looks most like a sudoku grid wins. Needed when the page edge is visible: then the largest external
+	contour is the page, and the grid is a contour inside it."""
+	contours, _ = cv2.findContours(binary, cv2.RETR_LIST, cv2.CHAIN_APPROX_SIMPLE)
+	area_min = min_area * binary.shape[0] * binary.shape[1]
+	contours = [c for c in sorted(contours, key=cv2.contourArea, reverse=True) if cv2.contourArea(c) > area_min]
+	best, best_score = None, -1.0
+	for c in contours[:max_candidates]:
+		quad = quad_from_contour(c)
+		if quad is None:
+			continue
+		score = grid_score(binary, order_corners(quad))
+		if score > best_score:
+			best, best_score = order_corners(quad), score
+	return best, best_score
+
+
+def working_copy(img, max_side=1000):
+	"""Large phone photos are searched at about 1000 px so the threshold block size and the speed do not
+	depend on the camera resolution. Returns the small image and the factor to scale corners back."""
+	scale = min(1.0, max_side / max(img.shape[:2]))
+	if scale == 1.0:
+		return img, 1.0
+	return cv2.resize(img, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA), scale
+
+
 def find_grid(img, min_score=0.3, binary=None):
+	scale = 1.0
 	if binary is None:
+		img, scale = working_copy(img)
 		binary = threshold_photo(img)
 	contour = corners_from_contour(binary)
 	if contour is not None and grid_score(binary, order_corners(contour)) >= min_score:
-		return order_corners(contour), "contour"
+		return order_corners(contour) / scale, "contour"
+
+	candidate, score = corners_from_candidates(binary)
+	if candidate is not None and score >= min_score:
+		return candidate / scale, "contour candidates"
 
 	hough, _, _ = corners_from_hough(binary)
 	if hough is not None and grid_score(binary, order_corners(hough)) >= min_score:
-		return order_corners(hough), "hough"
+		return order_corners(hough) / scale, "hough"
 	return None, "none"
 
 
